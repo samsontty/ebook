@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多用戶雲端語音閱讀器 v28</title>
+  <title>多用戶雲端語音閱讀器 v29</title>
 
-  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=W5cmD4v3RxhKvWqj0oNZifpmNR23qVMuQ7tKon4xOVVlk5ozkZwWNzxZ5s65pn_14UT6Wu8PsOqEGfUIq8lfTamcanhCUV62miNzos66WvE2RFF3Izle9o4K3nGAE6B0LyvRB-cNLVc_lmKROWVxQsqKQVOzadcMIjynRRlKwql0HNBhVsPNmZjEbR3RItKkikOsAER7p6Fk4USISU3ukjcCIQRoL9gpzS256brh1RoPMegANa6v8wzTZC1bQwxMiM8jW8yGWMnnxjf7gFyr9VIVNdv9eP6uSbDQAZopz8ri_09I5f7xChU2PzJpzM6l" charset="UTF-8"></script><style>
+  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=XiC6KTBGqu0WPs1weADzKkXe9S8uTiz_DzU0vhIoCKTj3MjiC1MFX-Gl0naQPnrCtx3s6kAIXCYz0H0WKI02yU3DDQzd6kopIzYZX3XRsvFPyJnADbTC6_WOZxwsSK-OGXPC75D_BiScxlgmjHxg1I8HJawZZZCwcEAzQjjMDVVKcWczcZ2kxyJEOJrPkDmrNxv3-ucbweYpDRMWi-6yviDZ7ZJizUn6eHkLoQkWOZhKL9rWKqGNo9GQixafC-nKYbWcs_Aj8_rctzW9_DzlqTBkYk9u4IjrS44bk4KMQNx2EuI2y_kyG_XE88ifrnxM" charset="UTF-8"></script><style>
     :root {
       --bg-color: #f7f4ed;
       --text-color: #222222;
@@ -372,7 +372,7 @@
 
   <main id="viewer-wrapper">
     <div id="placeholder">
-      <h2>📖 多用戶雲端語音閱讀器 v28</h2>
+      <h2>📖 多用戶雲端語音閱讀器 v29</h2>
       <p>支援<b>整句連貫朗讀（僅在跨頁邊界精準切分）</b>、<b>MP3 + JSON 外部有聲書</b>與<b>跨裝置句子級精準同步</b>。</p>
       <p id="lib-check" style="margin-top: 12px; font-size: 13px; color: #2563eb;">正在初始化閱讀引擎與用戶空間...</p>
     </div>
@@ -2632,9 +2632,39 @@
       return chunks.length > 0 ? chunks : [{ text: rawText.trim(), start: 0, end: len }];
     }
 
-    // 同時檢查子句頭尾（firstLeft 與 lastLeft）：
-    // 當某段文字跨越頁面右邊界進入下一頁時，立刻翻到下一頁
-    function alignViewportToChunk(spanEl, chunkObj, checkTail = true) {
+    let activePageTurnPromise = null;
+
+    function waitNextFrame() {
+      return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 16)));
+    }
+
+    async function runSerializedPageTurn(turnFn) {
+      if (activePageTurnPromise) {
+        try { await activePageTurnPromise; } catch (e) {}
+      }
+      const p = (async () => {
+        try {
+          await turnFn();
+          await waitNextFrame();
+        } catch (e) {}
+      })();
+      activePageTurnPromise = p;
+      try {
+        await p;
+      } finally {
+        if (activePageTurnPromise === p) {
+          activePageTurnPromise = null;
+        }
+      }
+    }
+
+    // 序列化單步翻頁對齊：確保一次只執行一個翻頁動畫並等待版面座標穩定，徹底避免連環疊加翻頁造成「跳來跳去」
+    async function alignViewportToChunk(spanEl, chunkObj, checkTail = true) {
+      if (!rendition || !spanEl) return;
+      if (activePageTurnPromise) {
+        await activePageTurnPromise;
+      }
+
       const pos = getSpanViewportPosition(spanEl, chunkObj.start, chunkObj.end);
       if (!pos) return;
 
@@ -2642,23 +2672,27 @@
       const rightEdgeTrigger = checkTail ? Math.max(firstLeft, lastLeft) : firstLeft;
 
       if (rightEdgeTrigger >= visibleWidth - 12) {
-        if (firstLeft >= visibleWidth * 1.8) {
-          const cfi = getExactSentenceCfi(spanEl);
-          if (cfi) {
-            rendition.display(cfi);
-            return;
+        await runSerializedPageTurn(async () => {
+          if (firstLeft >= visibleWidth * 1.8) {
+            const cfi = getExactSentenceCfi(spanEl);
+            if (cfi) {
+              await rendition.display(cfi);
+              return;
+            }
           }
-        }
-        rendition.next();
+          await rendition.next();
+        });
       } else if (firstLeft < -12) {
-        if (firstLeft < -visibleWidth * 1.8) {
-          const cfi = getExactSentenceCfi(spanEl);
-          if (cfi) {
-            rendition.display(cfi);
-            return;
+        await runSerializedPageTurn(async () => {
+          if (firstLeft < -visibleWidth * 1.8) {
+            const cfi = getExactSentenceCfi(spanEl);
+            if (cfi) {
+              await rendition.display(cfi);
+              return;
+            }
           }
-        }
-        rendition.prev();
+          await rendition.prev();
+        });
       }
     }
 
@@ -2675,17 +2709,15 @@
       }
     }
 
-    function startSpeakingSentence(sentenceIdx) {
+    async function startSpeakingSentence(sentenceIdx) {
       if (!isReading) return;
-
-
 
       if (engineModeSelect.value === 'mp3json') {
         startMp3JsonPlayback(sentenceIdx);
         return;
       }
 
-      playbackGenerationId++;
+      const genId = ++playbackGenerationId;
       isRestoringLocation = false;
       currentSentenceIndex = sentenceIdx;
       sentences.forEach(s => s.classList.remove('tts-highlight'));
@@ -2701,15 +2733,14 @@
         const prevCfi = loc && loc.start ? loc.start.cfi : null;
         statusBar.textContent = '自動翻下一章...';
         // 交由 rendered 事件統一接手新章節朗讀，此處僅處理已達書末無法再翻頁的情況
-        rendition.next().then(() => {
-          if (!isReading) return;
-          const newLoc = rendition.currentLocation();
-          const newCfi = newLoc && newLoc.start ? newLoc.start.cfi : null;
-          if (newLoc && newLoc.atEnd && newCfi === prevCfi) {
-            stopReading(true);
-            statusBar.textContent = '全書朗讀完畢！';
-          }
-        }).catch(() => {});
+        await runSerializedPageTurn(() => rendition.next());
+        if (!isReading || genId !== playbackGenerationId) return;
+        const newLoc = rendition.currentLocation();
+        const newCfi = newLoc && newLoc.start ? newLoc.start.cfi : null;
+        if (newLoc && newLoc.atEnd && newCfi === prevCfi) {
+          stopReading(true);
+          statusBar.textContent = '全書朗讀完畢！';
+        }
         return;
       }
 
@@ -2726,15 +2757,16 @@
       updateCurrentAnchorFromSentence(currentSentenceIndex);
       scheduleSaveProgress(currentAnchorCfi, currentPercentage);
 
-      // 若整句本身就在下一頁，先翻到該頁再測量跨頁邊界切分點
-      const initPos = getSpanViewportPosition(targetSpan, 0, rawText.length);
+      // 若句首不在當前頁，先等待單次翻頁完成並讓版面座標穩定，再精準切分跨頁邊界
+      const initPos = getSpanViewportPosition(targetSpan, 0, Math.min(2, rawText.length));
       if (initPos && (initPos.firstLeft >= initPos.visibleWidth - 12 || initPos.firstLeft < -12)) {
-        alignViewportToChunk(targetSpan, { start: 0, end: rawText.length }, false);
+        await alignViewportToChunk(targetSpan, { start: 0, end: Math.min(2, rawText.length) }, false);
+        if (!isReading || genId !== playbackGenerationId) return;
       }
 
       currentChunks = buildSmartSpeechChunksForSpan(targetSpan, rawText);
       currentChunkIndex = 0;
-      speakNextChunk();
+      await speakNextChunk();
     }
 
     function speakChunkWithSystemSpeech(chunkText, genId) {
@@ -2799,9 +2831,9 @@
       synth.speak(utterance);
     }
 
-    function speakNextChunk() {
+    async function speakNextChunk() {
       if (!isReading) return;
-
+      const genId = playbackGenerationId;
 
       if (currentChunkIndex >= currentChunks.length) {
         startSpeakingSentence(currentSentenceIndex + 1);
@@ -2813,14 +2845,17 @@
 
       if (!chunkText || /^[\s\p{P}]+$/u.test(chunkText)) {
         currentChunkIndex++;
-        speakNextChunk();
+        await speakNextChunk();
         return;
       }
 
       const targetSpan = sentences[currentSentenceIndex];
       if (targetSpan) {
-        // 若先翻頁使句首進入當前視野，再檢查此片段是否又跨到下一頁（處理橫跨 3 頁以上的超長句）
-        alignViewportToChunk(targetSpan, { start: chunkObj.start, end: chunkObj.start + 1 }, false);
+        // 先確保片段起點位於當前視野內並等待翻頁結束
+        await alignViewportToChunk(targetSpan, { start: chunkObj.start, end: chunkObj.start + 1 }, false);
+        if (!isReading || genId !== playbackGenerationId) return;
+
+        // 若片段起點已在視野內，但尾部仍跨入下一頁，再做一次邊界切分
         const rePos = getSpanViewportPosition(targetSpan, chunkObj.start, chunkObj.end);
         if (rePos && rePos.firstLeft >= -12 && rePos.firstLeft < rePos.visibleWidth - 12 && rePos.lastLeft >= rePos.visibleWidth - 12) {
           let lo = chunkObj.start + 1;
@@ -2851,16 +2886,16 @@
                 { text: part1Text, start: chunkObj.start, end: splitIdx },
                 { text: part2Text, start: splitIdx, end: chunkObj.end }
               );
-              speakNextChunk();
+              await speakNextChunk();
               return;
             }
           }
         }
-        alignViewportToChunk(targetSpan, chunkObj, true);
+        await alignViewportToChunk(targetSpan, chunkObj, true);
+        if (!isReading || genId !== playbackGenerationId) return;
       }
 
       cancelSpeechEngine();
-      const genId = playbackGenerationId;
       speakChunkWithSystemSpeech(chunkText, genId);
     }
 
@@ -2967,46 +3002,44 @@
       statusBar.textContent = '已停止';
     });
 
-    function goPrevPage() {
-      if (!rendition) return;
+    async function goPrevPage() {
+      if (!rendition || activePageTurnPromise) return;
       isRestoringLocation = false;
       pendingRestore = null;
       playbackGenerationId++;
       if (isReading && engineModeSelect.value === 'system') cancelSpeechEngine();
-      rendition.prev().then(() => {
-        findFirstVisibleSentence();
-        if (isReading) {
-          if (engineModeSelect.value === 'mp3json') {
-            startMp3JsonPlayback(currentSentenceIndex);
-          } else {
-            startSpeakingSentence(currentSentenceIndex);
-          }
+      await runSerializedPageTurn(() => rendition.prev());
+      findFirstVisibleSentence();
+      if (isReading) {
+        if (engineModeSelect.value === 'mp3json') {
+          startMp3JsonPlayback(currentSentenceIndex);
         } else {
-          updateCurrentAnchorFromSentence(currentSentenceIndex);
-          scheduleSaveProgress(currentAnchorCfi, currentPercentage);
+          startSpeakingSentence(currentSentenceIndex);
         }
-      });
+      } else {
+        updateCurrentAnchorFromSentence(currentSentenceIndex);
+        scheduleSaveProgress(currentAnchorCfi, currentPercentage);
+      }
     }
 
-    function goNextPage() {
-      if (!rendition) return;
+    async function goNextPage() {
+      if (!rendition || activePageTurnPromise) return;
       isRestoringLocation = false;
       pendingRestore = null;
       playbackGenerationId++;
       if (isReading && engineModeSelect.value === 'system') cancelSpeechEngine();
-      rendition.next().then(() => {
-        findFirstVisibleSentence();
-        if (isReading) {
-          if (engineModeSelect.value === 'mp3json') {
-            startMp3JsonPlayback(currentSentenceIndex);
-          } else {
-            startSpeakingSentence(currentSentenceIndex);
-          }
+      await runSerializedPageTurn(() => rendition.next());
+      findFirstVisibleSentence();
+      if (isReading) {
+        if (engineModeSelect.value === 'mp3json') {
+          startMp3JsonPlayback(currentSentenceIndex);
         } else {
-          updateCurrentAnchorFromSentence(currentSentenceIndex);
-          scheduleSaveProgress(currentAnchorCfi, currentPercentage);
+          startSpeakingSentence(currentSentenceIndex);
         }
-      });
+      } else {
+        updateCurrentAnchorFromSentence(currentSentenceIndex);
+        scheduleSaveProgress(currentAnchorCfi, currentPercentage);
+      }
     }
 
     prevBtn.addEventListener('click', goPrevPage);
