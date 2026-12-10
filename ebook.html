@@ -3,9 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多用戶雲端語音閱讀器 v29</title>
+  <title>多用戶雲端語音閱讀器 v30</title>
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
+  <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
+  <link rel="dns-prefetch" href="https://unpkg.com">
 
-  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=XiC6KTBGqu0WPs1weADzKkXe9S8uTiz_DzU0vhIoCKTj3MjiC1MFX-Gl0naQPnrCtx3s6kAIXCYz0H0WKI02yU3DDQzd6kopIzYZX3XRsvFPyJnADbTC6_WOZxwsSK-OGXPC75D_BiScxlgmjHxg1I8HJawZZZCwcEAzQjjMDVVKcWczcZ2kxyJEOJrPkDmrNxv3-ucbweYpDRMWi-6yviDZ7ZJizUn6eHkLoQkWOZhKL9rWKqGNo9GQixafC-nKYbWcs_Aj8_rctzW9_DzlqTBkYk9u4IjrS44bk4KMQNx2EuI2y_kyG_XE88ifrnxM" charset="UTF-8"></script><style>
+  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=-Rzh4wzg30dX3rciM8N-42C2YcHfcv0J1kJFVPnPBY3JY1XHh9ygl2m11Br0yuaRIlTpzIlscZU62j07j8xzw5bAHsaMmheEg6uiwLwUpCnaF5MkSqMKglSbe31z20zcoGVHk4076UNnym-6gXsZwGe6JnVug3KQAkZMo9Ev3ft9UKX878irKwgFrfJI99xw23ELTnlbV7SRIYQ79Ok0m3o4aR-ZjGE_NQTZW2kgQLbS7tcfpJkyg1-jKTiJXEjToaDwXqESmjUCfKeJJXVYCX-bXsZZjCrGrXl8kKU5TPLa2jbpg3ldPT_c8Ll90UY6" charset="UTF-8"></script><style>
     :root {
       --bg-color: #f7f4ed;
       --text-color: #222222;
@@ -372,7 +377,7 @@
 
   <main id="viewer-wrapper">
     <div id="placeholder">
-      <h2>📖 多用戶雲端語音閱讀器 v29</h2>
+      <h2>📖 多用戶雲端語音閱讀器 v30</h2>
       <p>支援<b>整句連貫朗讀（僅在跨頁邊界精準切分）</b>、<b>MP3 + JSON 外部有聲書</b>與<b>跨裝置句子級精準同步</b>。</p>
       <p id="lib-check" style="margin-top: 12px; font-size: 13px; color: #2563eb;">正在初始化閱讀引擎與用戶空間...</p>
     </div>
@@ -3174,40 +3179,75 @@
       saveCurrentPrefsToUser(true);
     });
 
-    // ================= 多 CDN 競速載入引擎與零阻塞啟動 =================
+    // ================= 本機 IndexedDB 永久快取 + 多 CDN 競速載入引擎 =================
     let readerLibsPromise = null;
 
-    function loadScriptRace(checkFn, urls, timeoutMs = 7000) {
-      if (checkFn()) return Promise.resolve(true);
+    function injectInlineScriptCode(codeStr) {
+      const s = document.createElement('script');
+      s.textContent = codeStr;
+      document.head.appendChild(s);
+    }
+
+    async function fetchTextRace(urls, timeoutMs = 7000) {
+      const controllers = urls.map(() => new AbortController());
+      const timer = setTimeout(() => controllers.forEach(c => c.abort()), timeoutMs);
+      try {
+        const attempts = urls.map(async (url, idx) => {
+          const res = await fetch(url, { signal: controllers[idx].signal, cache: 'force-cache' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const txt = await res.text();
+          if (!txt || txt.length < 1000) throw new Error('Invalid script body');
+          controllers.forEach((c, i) => { if (i !== idx) c.abort(); });
+          return txt;
+        });
+        return await Promise.any(attempts);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function loadCachedOrRaceLib(cacheKey, checkFn, urls, timeoutMs = 7000) {
+      if (checkFn()) return true;
+
+      // 1. 優先從本機 IndexedDB 讀取快取的 JS 程式碼（第二次開啟零網路等待）
+      try {
+        const cached = await promiseWithTimeout(dbGet(STORE_FILES, cacheKey), 800, null);
+        if (cached && typeof cached.code === 'string' && cached.code.length > 1000) {
+          injectInlineScriptCode(cached.code);
+          if (checkFn()) return true;
+        }
+      } catch (e) {}
+
+      // 2. 首次開啟時並發競速抓取，成功後寫入 IndexedDB 永久快取
+      try {
+        const codeStr = await fetchTextRace(urls, timeoutMs);
+        injectInlineScriptCode(codeStr);
+        if (checkFn()) {
+          dbPut(STORE_FILES, { fileHash: cacheKey, code: codeStr, addedAt: Date.now() }).catch(() => {});
+          return true;
+        }
+      } catch (e) {}
+
+      // 3. 最後保底：傳統 <script src> 標籤競速
       return new Promise((resolve) => {
         let done = false;
         let failedCount = 0;
-        const scripts = [];
-
         const finish = (ok) => {
           if (done) return;
           done = true;
           clearTimeout(timer);
-          scripts.forEach(s => {
-            if (!ok && s.parentNode) s.parentNode.removeChild(s);
-          });
           resolve(ok);
         };
-
         const timer = setTimeout(() => finish(checkFn()), timeoutMs);
-
         urls.forEach((url) => {
           const s = document.createElement('script');
           s.src = url;
           s.async = true;
-          s.onload = () => {
-            if (checkFn()) finish(true);
-          };
+          s.onload = () => { if (checkFn()) finish(true); };
           s.onerror = () => {
             failedCount++;
             if (failedCount >= urls.length && !checkFn()) finish(false);
           };
-          scripts.push(s);
           document.head.appendChild(s);
         });
       });
@@ -3220,12 +3260,13 @@
       if (readerLibsPromise) return readerLibsPromise;
 
       readerLibsPromise = (async () => {
-        const jszipOk = await loadScriptRace(
+        const jszipOk = await loadCachedOrRaceLib(
+          '__lib_jszip_3_10_1__',
           () => typeof JSZip !== 'undefined',
           [
             'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
-            'https://unpkg.com/jszip@3.10.1/dist/jszip.min.js',
-            'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'
+            'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
+            'https://unpkg.com/jszip@3.10.1/dist/jszip.min.js'
           ],
           7000
         );
@@ -3233,12 +3274,13 @@
           readerLibsPromise = null;
           return false;
         }
-        const epubOk = await loadScriptRace(
+        const epubOk = await loadCachedOrRaceLib(
+          '__lib_epub_0_3_93__',
           () => typeof ePub !== 'undefined',
           [
             'https://cdnjs.cloudflare.com/ajax/libs/epub.js/0.3.93/epub.min.js',
-            'https://unpkg.com/epubjs@0.3.93/dist/epub.min.js',
-            'https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js'
+            'https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js',
+            'https://unpkg.com/epubjs@0.3.93/dist/epub.min.js'
           ],
           7000
         );
