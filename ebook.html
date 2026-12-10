@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多用戶雲端語音閱讀器 v26</title>
+  <title>多用戶雲端語音閱讀器 v28</title>
 
-  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=eJ7xjxKrVgLj_l2EnS7T5iLMKm1ZOKMKWp8goa77xvQ2nnkZRkGSEGHqVhr9bQFAhmzT-oPyy2o_qsZx23w1Nuk5o6xXjU0rYNK5GSn8PZJRwKb7pn6Nz24AYod2hwCKcgXyqCSokMRkwb_2KY9F2CRyUvamixpBh5AqX-kFzlKEdR4K9LsL-DqFAun2uCncA3kPucLbJ5u1SPB7-yDvqZu4aYC7NlqYSH5QtTGKct38ha2OpOrBdbDBl8EGaHFoniCuBeXMlnX5cMGR4OiEmqBIkuvBzPj2BNkzcDcwOqCVyYLsthsUJ1DxtVAmoOIk" charset="UTF-8"></script><style>
+  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=W5cmD4v3RxhKvWqj0oNZifpmNR23qVMuQ7tKon4xOVVlk5ozkZwWNzxZ5s65pn_14UT6Wu8PsOqEGfUIq8lfTamcanhCUV62miNzos66WvE2RFF3Izle9o4K3nGAE6B0LyvRB-cNLVc_lmKROWVxQsqKQVOzadcMIjynRRlKwql0HNBhVsPNmZjEbR3RItKkikOsAER7p6Fk4USISU3ukjcCIQRoL9gpzS256brh1RoPMegANa6v8wzTZC1bQwxMiM8jW8yGWMnnxjf7gFyr9VIVNdv9eP6uSbDQAZopz8ri_09I5f7xChU2PzJpzM6l" charset="UTF-8"></script><style>
     :root {
       --bg-color: #f7f4ed;
       --text-color: #222222;
@@ -372,7 +372,7 @@
 
   <main id="viewer-wrapper">
     <div id="placeholder">
-      <h2>📖 多用戶雲端語音閱讀器 v26</h2>
+      <h2>📖 多用戶雲端語音閱讀器 v28</h2>
       <p>支援<b>整句連貫朗讀（僅在跨頁邊界精準切分）</b>、<b>MP3 + JSON 外部有聲書</b>與<b>跨裝置句子級精準同步</b>。</p>
       <p id="lib-check" style="margin-top: 12px; font-size: 13px; color: #2563eb;">正在初始化閱讀引擎與用戶空間...</p>
     </div>
@@ -498,6 +498,14 @@
         <span id="font-label" style="min-width:42px; text-align:center;">115%</span>
         <button id="font-inc">A+</button>
       </div>
+    </div>
+    <div class="setting-row">
+      <label for="keep-awake-check">💡 朗讀時防止自動關屏</label>
+      <input type="checkbox" id="keep-awake-check" checked style="width:20px; height:20px; accent-color:var(--primary-color); cursor:pointer;">
+    </div>
+    <div class="setting-row">
+      <label for="pause-on-lock-check">🔒 手動關屏時自動暫停</label>
+      <input type="checkbox" id="pause-on-lock-check" style="width:20px; height:20px; accent-color:var(--primary-color); cursor:pointer;">
     </div>
   </div>
 
@@ -987,10 +995,7 @@
         try {
           navigator.mediaSession.setActionHandler('play', () => {
             if (!isReading && currentBookKey) {
-              if (document.hidden && engineModeSelect.value === 'system') {
-                statusBar.textContent = '系統語音模式不支援鎖屏背景啟動，請點亮螢幕繼續';
-                return;
-              }
+
               resumeReadingFromUserOrMedia();
             }
           });
@@ -1144,6 +1149,8 @@
           rate: '1.0',
           fontSize: 115,
           darkMode: false,
+          keepAwake: true,
+          pauseOnLock: false,
           updatedAt: 0
         },
         lastBookKey: null
@@ -1199,6 +1206,11 @@
       document.getElementById('theme-btn').textContent = isDarkMode ? '☀️' : '🌙';
       applyReaderTheme();
 
+      const keepAwakeEl = document.getElementById('keep-awake-check');
+      if (keepAwakeEl) keepAwakeEl.checked = prefs.keepAwake !== false;
+      const pauseOnLockEl = document.getElementById('pause-on-lock-check');
+      if (pauseOnLockEl) pauseOnLockEl.checked = !!prefs.pauseOnLock;
+
       if (prefs.zhVoice && Array.from(voiceSelect.options).some(o => o.value === prefs.zhVoice)) {
         voiceSelect.value = prefs.zhVoice;
       }
@@ -1207,7 +1219,10 @@
       }
     }
 
+    let savePrefsCloudTimer = null;
     function saveCurrentPrefsToUser(syncToCloud = true) {
+      const keepAwakeEl = document.getElementById('keep-awake-check');
+      const pauseOnLockEl = document.getElementById('pause-on-lock-check');
       const updated = updateActiveUser(u => ({
         prefs: {
           engineMode: engineModeSelect.value,
@@ -1216,11 +1231,19 @@
           rate: rateSelect.value,
           fontSize: fontSize,
           darkMode: isDarkMode,
+          keepAwake: keepAwakeEl ? keepAwakeEl.checked : true,
+          pauseOnLock: pauseOnLockEl ? pauseOnLockEl.checked : false,
           updatedAt: Date.now()
         }
       }));
       if (syncToCloud && updated.firebaseUrl) {
-        pushUserPatchToFirebase(updated, { prefs: updated.prefs }, false);
+        clearTimeout(savePrefsCloudTimer);
+        savePrefsCloudTimer = setTimeout(() => {
+          const latestUser = getActiveUser();
+          if (latestUser && latestUser.firebaseUrl) {
+            pushUserPatchToFirebase(latestUser, { prefs: latestUser.prefs }, false);
+          }
+        }, 2500);
       }
     }
 
@@ -1546,8 +1569,10 @@
     }
 
     let saveProgressTimer = null;
+    let lastCloudPushAt = 0;
+    const CLOUD_SYNC_INTERVAL_MS = 30000; // 連續朗讀/翻頁時每 30 秒才同步一次雲端；暫停、停止或離開頁面時立即同步
 
-    async function flushSaveProgressNow(useKeepalive = false) {
+    async function flushSaveProgressNow(useKeepalive = false, forceCloud = true) {
       clearTimeout(saveProgressTimer);
       saveProgressTimer = null;
       if (!currentBookKey || isRestoringLocation) return;
@@ -1574,21 +1599,24 @@
       updateActiveUser(() => ({ lastBookKey: currentBookKey }));
 
       if (user.firebaseUrl && user.userKey) {
-        pushUserPatchToFirebase(user, {
-          lastBookKey: currentBookKey,
-          [`books/${currentBookKey}`]: {
-            bookKey: record.bookKey,
-            fileHash: record.fileHash,
-            title: record.title,
-            identifier: record.identifier || '',
-            cfi: record.cfi,
-            sentenceCfi: record.sentenceCfi || null,
-            sentenceIndex: record.sentenceIndex,
-            sentenceText: record.sentenceText,
-            percentage: record.percentage,
-            updatedAt: record.updatedAt
-          }
-        }, useKeepalive);
+        if (forceCloud || (now - lastCloudPushAt >= CLOUD_SYNC_INTERVAL_MS)) {
+          lastCloudPushAt = now;
+          pushUserPatchToFirebase(user, {
+            lastBookKey: currentBookKey,
+            [`books/${currentBookKey}`]: {
+              bookKey: record.bookKey,
+              fileHash: record.fileHash,
+              title: record.title,
+              identifier: record.identifier || '',
+              cfi: record.cfi,
+              sentenceCfi: record.sentenceCfi || null,
+              sentenceIndex: record.sentenceIndex,
+              sentenceText: record.sentenceText,
+              percentage: record.percentage,
+              updatedAt: record.updatedAt
+            }
+          }, useKeepalive);
+        }
       }
     }
 
@@ -1598,12 +1626,15 @@
       if (typeof percentage === 'number') currentPercentage = percentage;
       clearTimeout(saveProgressTimer);
       saveProgressTimer = setTimeout(() => {
-        flushSaveProgressNow(false);
-      }, 300);
+        // 本機資料庫即時儲存，雲端則按節流間隔（30秒）批次上傳
+        flushSaveProgressNow(false, false);
+      }, 500);
     }
 
     function handleAppHiddenOrScreenOff() {
-      if (isReading && engineModeSelect.value === 'system') {
+      const pauseOnLockEl = document.getElementById('pause-on-lock-check');
+      const shouldPauseOnLock = pauseOnLockEl ? pauseOnLockEl.checked : false;
+      if (isReading && shouldPauseOnLock) {
         pauseReadingFromUserOrMedia(true);
       } else {
         flushSaveProgressNow(true);
@@ -1614,10 +1645,17 @@
       if (document.visibilityState === 'hidden') {
         handleAppHiddenOrScreenOff();
       } else if (document.visibilityState === 'visible') {
-        // 當另一台裝置剛讀完並切回本裝置視窗時，自動拉取雲端最新句子位置並跳轉
-        const user = getActiveUser();
-        if (user && user.firebaseUrl && !isReading) {
-          syncWithFirebase(user, true);
+        if (isReading) {
+          requestWakeLock();
+          if (synth && synth.paused) {
+            try { synth.resume(); } catch (e) {}
+          }
+        } else {
+          // 當另一台裝置剛讀完並切回本裝置視窗時，自動拉取雲端最新句子位置並跳轉
+          const user = getActiveUser();
+          if (user && user.firebaseUrl) {
+            syncWithFirebase(user, true);
+          }
         }
       }
     });
@@ -2640,10 +2678,7 @@
     function startSpeakingSentence(sentenceIdx) {
       if (!isReading) return;
 
-      if (document.hidden && engineModeSelect.value === 'system') {
-        pauseReadingFromUserOrMedia(true);
-        return;
-      }
+
 
       if (engineModeSelect.value === 'mp3json') {
         startMp3JsonPlayback(sentenceIdx);
@@ -2704,10 +2739,7 @@
 
     function speakChunkWithSystemSpeech(chunkText, genId) {
       if (!isReading || genId !== playbackGenerationId) return;
-      if (document.hidden) {
-        pauseReadingFromUserOrMedia(true);
-        return;
-      }
+
 
       if (bgAudio && bgAudio.paused) {
         bgAudio.play().catch(() => {});
@@ -2743,10 +2775,7 @@
         if (settled || !isReading || genId !== playbackGenerationId) return;
         settled = true;
         clearTimeout(speechWatchdog);
-        if (document.hidden) {
-          pauseReadingFromUserOrMedia(true);
-          return;
-        }
+
         currentChunkIndex++;
         speakNextChunk();
       };
@@ -2772,10 +2801,7 @@
 
     function speakNextChunk() {
       if (!isReading) return;
-      if (document.hidden && engineModeSelect.value === 'system') {
-        pauseReadingFromUserOrMedia(true);
-        return;
-      }
+
 
       if (currentChunkIndex >= currentChunks.length) {
         startSpeakingSentence(currentSentenceIndex + 1);
@@ -2957,7 +2983,7 @@
           }
         } else {
           updateCurrentAnchorFromSentence(currentSentenceIndex);
-          flushSaveProgressNow(false);
+          scheduleSaveProgress(currentAnchorCfi, currentPercentage);
         }
       });
     }
@@ -2978,7 +3004,7 @@
           }
         } else {
           updateCurrentAnchorFromSentence(currentSentenceIndex);
-          flushSaveProgressNow(false);
+          scheduleSaveProgress(currentAnchorCfi, currentPercentage);
         }
       });
     }
@@ -3002,20 +3028,118 @@
       saveCurrentPrefsToUser(true);
     });
 
-    async function requestWakeLock() {
+    let noSleepVideo = null;
+    let noSleepCanvasTimer = null;
+    let ttsResumeHeartbeat = null;
+
+    function startNoSleepVideoFallback() {
       try {
-        if ('wakeLock' in navigator) {
+        if (!noSleepVideo) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 16;
+          canvas.height = 16;
+          const ctx = canvas.getContext('2d');
+          let tick = 0;
+          const drawTick = () => {
+            if (!ctx) return;
+            tick = (tick + 1) & 1;
+            ctx.fillStyle = tick ? '#010101' : '#020202';
+            ctx.fillRect(0, 0, 16, 16);
+          };
+          drawTick();
+          noSleepCanvasTimer = setInterval(drawTick, 1000);
+
+          noSleepVideo = document.createElement('video');
+          noSleepVideo.muted = true;
+          noSleepVideo.loop = true;
+          noSleepVideo.playsInline = true;
+          noSleepVideo.setAttribute('playsinline', '');
+          noSleepVideo.setAttribute('muted', '');
+          noSleepVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;bottom:0;right:0;z-index:-1;';
+          if (typeof canvas.captureStream === 'function') {
+            noSleepVideo.srcObject = canvas.captureStream(1);
+          }
+          document.body.appendChild(noSleepVideo);
+        }
+        if (noSleepVideo && noSleepVideo.paused) {
+          noSleepVideo.play().catch(() => {});
+        }
+      } catch (e) {}
+    }
+
+    function stopNoSleepVideoFallback() {
+      try {
+        if (noSleepVideo && !noSleepVideo.paused) {
+          noSleepVideo.pause();
+        }
+      } catch (e) {}
+    }
+
+    function startTtsResumeHeartbeat() {
+      clearInterval(ttsResumeHeartbeat);
+      ttsResumeHeartbeat = setInterval(() => {
+        if (!isReading) {
+          clearInterval(ttsResumeHeartbeat);
+          ttsResumeHeartbeat = null;
+          return;
+        }
+        if (engineModeSelect.value === 'system' && synth) {
+          try {
+            if (synth.paused) synth.resume();
+          } catch (e) {}
+        }
+        const keepAwakeEl = document.getElementById('keep-awake-check');
+        if ((!keepAwakeEl || keepAwakeEl.checked) && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+          navigator.wakeLock.request('screen').then(sentinel => {
+            wakeLock = sentinel;
+            wakeLock.addEventListener('release', () => { wakeLock = null; });
+          }).catch(() => {});
+        }
+      }, 4000);
+    }
+
+    async function requestWakeLock() {
+      startTtsResumeHeartbeat();
+      const keepAwakeEl = document.getElementById('keep-awake-check');
+      if (keepAwakeEl && !keepAwakeEl.checked) {
+        releaseWakeLock();
+        return;
+      }
+      startNoSleepVideoFallback();
+      try {
+        if ('wakeLock' in navigator && !wakeLock) {
           wakeLock = await navigator.wakeLock.request('screen');
+          wakeLock.addEventListener('release', () => {
+            wakeLock = null;
+          });
         }
       } catch (e) {}
     }
 
     function releaseWakeLock() {
+      clearInterval(ttsResumeHeartbeat);
+      ttsResumeHeartbeat = null;
+      stopNoSleepVideoFallback();
       if (wakeLock) {
-        wakeLock.release();
+        try { wakeLock.release(); } catch (e) {}
         wakeLock = null;
       }
     }
+
+    document.getElementById('keep-awake-check').addEventListener('change', () => {
+      saveCurrentPrefsToUser(true);
+      if (isReading) {
+        if (document.getElementById('keep-awake-check').checked) {
+          requestWakeLock();
+        } else {
+          releaseWakeLock();
+        }
+      }
+    });
+
+    document.getElementById('pause-on-lock-check').addEventListener('change', () => {
+      saveCurrentPrefsToUser(true);
+    });
 
     // ================= 多 CDN 競速載入引擎與零阻塞啟動 =================
     let readerLibsPromise = null;
