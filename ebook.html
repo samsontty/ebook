@@ -3,9 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多用戶雲端語音閱讀器 v21</title>
-  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=NWyH0wmBSRA99oj-8mncapD4RWZDC5OKRL8B9qrWwwTXprVcWQ5wVDjQNU02uiyEzbQzA9UI3kiF6NrQqU8u2eNtHf1zS-aRGmcRp6LP1RsjpM5pe0fa-whBJ_VUrxU3HWUgQ43OSTDVAHCx7qUcN0xpw8fwMWYcSOPRpTWIQ_qeYUaPC5eO9wKxZ1leN6-t0cWAnJiGZVTZkAIfFevxxXIZnYXzD4P7hWn_sujuRTE1VnBptvvUXd2E7uF_uup6Ceb4KzRZapEkMIPvwLIjQCkEjBS6M_fvEAp9HVL_0-iauZPyXCO67L7etkKy6wre" charset="UTF-8"></script><script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <title>多用戶雲端語音閱讀器 v22</title>
+  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=bYR15J-Jf4VRiq9EZcU0MeNpnnYcEhH5Z1IEnRWCdMyZA380_OWoAXrGPyR-AX87J_UuF-YJUAbva6jE872UZm49spnDOGA8g1HgCkeJuJohpLT4t7N5KF-Vuk5nXX7E07JP-c5upYfPnwwdgDGKU7BpRfxtvKB-Meafd93gKd2HL1ecx8r9x1KtkOMFFdHxcUo6e4CTJbyqfmA9zUkrNq5-s45rZaNKsH3iIup1Qu37wEBJM2z8t9xJ11z7YEVHUHRtEF5IZzYGREdc_96hClx3GLiz6kVS1-7AzbxCxr398m8I6QYsVC5ntcvSRGhm" charset="UTF-8"></script><script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script>
+    if (typeof JSZip === 'undefined') {
+      document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"><\/script>');
+    }
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js"></script>
+  <script>
+    if (typeof ePub === 'undefined') {
+      document.write('<script src="https://unpkg.com/epubjs@0.3.93/dist/epub.min.js"><\/script>');
+    }
+  </script>
   <style>
     :root {
       --bg-color: #f7f4ed;
@@ -354,7 +364,7 @@
   <header>
     <div class="header-left">
       <label class="file-label" for="book-input">📂 開書</label>
-      <input type="file" id="book-input" accept="*/*">
+      <input type="file" id="book-input">
       <button id="shelf-toggle">📚 書櫃</button>
       <button id="toc-toggle" disabled>📑 目錄</button>
     </div>
@@ -372,7 +382,7 @@
 
   <main id="viewer-wrapper">
     <div id="placeholder">
-      <h2>📖 多用戶雲端語音閱讀器 v21</h2>
+      <h2>📖 多用戶雲端語音閱讀器 v22</h2>
       <p>支援<b>整句連貫朗讀（僅在跨頁邊界精準切分）</b>、<b>MP3 + JSON 外部有聲書</b>與<b>跨裝置句子級精準同步</b>。</p>
       <p id="lib-check" style="margin-top: 12px; font-size: 13px; color: #2563eb;">正在初始化閱讀引擎與用戶空間...</p>
     </div>
@@ -1101,9 +1111,25 @@
     const PROFILES_KEY = 'epubReader_profiles_v7';
     const ACTIVE_USER_KEY = 'epubReader_activeUser_v7';
 
+    let memoryStorageFallback = {};
+    function safeGetStorage(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch (e) {
+        return memoryStorageFallback[key] || null;
+      }
+    }
+    function safeSetStorage(key, val) {
+      try {
+        localStorage.setItem(key, val);
+      } catch (e) {
+        memoryStorageFallback[key] = val;
+      }
+    }
+
     function getProfiles() {
       try {
-        const list = JSON.parse(localStorage.getItem(PROFILES_KEY) || '[]');
+        const list = JSON.parse(safeGetStorage(PROFILES_KEY) || '[]');
         if (list.length > 0) return list;
       } catch (e) {}
       const defaultProfile = {
@@ -1127,12 +1153,12 @@
     }
 
     function saveProfiles(list) {
-      localStorage.setItem(PROFILES_KEY, JSON.stringify(list));
+      safeSetStorage(PROFILES_KEY, JSON.stringify(list));
     }
 
     function getActiveUser() {
       const profiles = getProfiles();
-      const activeId = localStorage.getItem(ACTIVE_USER_KEY) || profiles[0].userId;
+      const activeId = safeGetStorage(ACTIVE_USER_KEY) || profiles[0].userId;
       return profiles.find(p => p.userId === activeId) || profiles[0];
     }
 
@@ -1704,7 +1730,7 @@
     async function switchUserProfile(newUserId) {
       await flushSaveProgressNow(false);
       stopReading(false);
-      localStorage.setItem(ACTIVE_USER_KEY, newUserId);
+      safeSetStorage(ACTIVE_USER_KEY, newUserId);
       const user = getActiveUser();
       applyUserPrefsToUI(user);
       statusBar.textContent = `已切換至用戶：${user.username}`;
@@ -1856,30 +1882,46 @@
     }
 
     // ================= 匯入新書與三層位置還原 =================
-    bookInput.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      e.target.value = '';
+    function readFileAsArrayBufferSafe(file) {
+      if (file && typeof file.arrayBuffer === 'function') {
+        return file.arrayBuffer();
+      }
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => resolve(ev.target.result);
+        reader.onerror = () => reject(reader.error || new Error('FileReader 讀取失敗'));
+        reader.readAsArrayBuffer(file);
+      });
+    }
 
-      if (typeof ePub === 'undefined') {
-        alert('閱讀引擎尚未載入完成，請確認網路連線後重新整理網頁。');
+    bookInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      if (typeof ePub === 'undefined' || typeof JSZip === 'undefined') {
+        e.target.value = '';
+        alert('閱讀引擎尚未載入完成，請確認網路連線並透過網址（https://）開啟此網頁。');
         return;
       }
 
       stopReading(false);
-      const fallbackTitle = file.name.replace(/\.epub$/i, '');
+      const fallbackTitle = (file.name || '未命名書籍').replace(/\.epub$/i, '');
       bookTitleEl.textContent = fallbackTitle;
-      statusBar.textContent = '正在計算書籍指紋並比對雲端進度...';
+      statusBar.textContent = '正在讀取電子書檔案...';
 
-      const reader = new FileReader();
-      reader.onerror = () => {
-        statusBar.textContent = '❌ 檔案讀取失敗，請重新選擇';
-      };
+      try {
+        const arrayBuffer = await readFileAsArrayBufferSafe(file);
+        e.target.value = '';
+        if (!arrayBuffer || arrayBuffer.byteLength < 4) {
+          throw new Error('檔案內容為空（若從雲端硬碟選擇，請先下載到手機本機再開啟）');
+        }
+        const sig = new Uint8Array(arrayBuffer, 0, 4);
+        if (!(sig[0] === 0x50 && sig[1] === 0x4B)) {
+          throw new Error('這不是有效的 EPUB/ZIP 格式檔案，請確認選擇的是 .epub 檔');
+        }
 
-      reader.onload = async (event) => {
-        try {
-          const arrayBuffer = event.target.result;
-          const fileHash = sha256Bytes(new Uint8Array(arrayBuffer));
+        statusBar.textContent = '正在計算書籍指紋並比對雲端進度...';
+        const fileHash = sha256Bytes(new Uint8Array(arrayBuffer));
 
           const tempBook = ePub(arrayBuffer);
           const meta = await tempBook.loaded.metadata.catch(() => ({}));
@@ -1923,11 +1965,11 @@
           await dbPut(STORE_USER_BOOKS, record);
           updateActiveUser(() => ({ lastBookKey: bookKey }));
           loadBookIntoViewer(record, arrayBuffer);
-        } catch (err) {
-          statusBar.textContent = '❌ 匯入異常：' + err.message;
-        }
-      };
-      reader.readAsArrayBuffer(file);
+      } catch (err) {
+        e.target.value = '';
+        statusBar.textContent = '❌ 匯入異常：' + (err.message || err);
+        alert('開書失敗：' + (err.message || err));
+      }
     });
 
     function startRestoreTarget(record) {
@@ -2856,10 +2898,16 @@
     }
 
     // ================= 啟動初始化 =================
-    window.addEventListener('load', async () => {
+    window.addEventListener('DOMContentLoaded', async () => {
+      const proto = window.location.protocol;
+      if (proto === 'content:' || proto === 'file:') {
+        libCheck.style.color = '#d97706';
+        libCheck.innerHTML = '⚠️ 偵測到您正以本機檔案（' + proto + '）開啟。<br>手機 Chrome 基於安全限制會封鎖本機網頁的儲存與電子書渲染，請改用 <b>GitHub Pages / Netlify 網址</b>開啟！';
+      }
+
       if (typeof JSZip === 'undefined' || typeof ePub === 'undefined') {
         libCheck.style.color = '#dc2626';
-        libCheck.innerHTML = '⚠️ <b>無法載入閱讀引擎！</b><br>請確認網路連線，並透過 Chrome 開啟此網頁。';
+        libCheck.innerHTML = '⚠️ <b>無法載入閱讀引擎！</b><br>請確認網路連線正常，並使用網址（https://）透過 Chrome 開啟。';
         statusBar.textContent = '錯誤：缺少 ePub 引擎';
         return;
       }
