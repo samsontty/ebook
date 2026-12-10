@@ -333,7 +333,7 @@
   <header>
     <div class="header-left">
       <label class="file-label" for="book-input">📂 開書</label>
-      <input type="file" id="book-input" accept="*/*">
+      <input type="file" id="book-input" accept=".epub,application/epub+zip,*/*">
       <button id="shelf-toggle">📚 書櫃</button>
       <button id="toc-toggle" disabled>📑 目錄</button>
     </div>
@@ -351,8 +351,8 @@
 
   <main id="viewer-wrapper">
     <div id="placeholder">
-      <h2>📖 多用戶雲端語音閱讀器 v11</h2>
-      <p>支援<b>長句逐段自動翻頁</b>、<b>三層精準進度記憶</b>與<b>多用戶同步</b>。</p>
+      <h2>📖 多用戶雲端語音閱讀器 v12</h2>
+      <p>支援<b>長句跨頁精準同步翻頁</b>、<b>三層進度記憶</b>與<b>多用戶同步</b>。</p>
       <p id="lib-check" style="margin-top: 12px; font-size: 13px; color: #2563eb;">正在初始化引擎與用戶空間...</p>
     </div>
     <div id="tap-left" class="tap-zone" title="上一頁"></div>
@@ -530,6 +530,7 @@
     let currentChunkIndex = 0;
     let activeUtterance = null;
     let speechWatchdog = null;
+    let isTurningPage = false;    // 防止跨頁翻頁連發
     let fontSize = 115;
     let wakeLock = null;
     let voices = [];
@@ -628,7 +629,7 @@
             }
           });
           navigator.mediaSession.setActionHandler('stop', () => {
-            stopReading();
+            stopReading(true);
             statusBar.textContent = '已從媒體控制停止朗讀';
           });
           navigator.mediaSession.setActionHandler('previoustrack', () => {
@@ -1004,7 +1005,6 @@
     }
 
     // ================= 穩定位置錨點與即時儲存 =================
-    // 取得原始 EPUB 段落元素的 CFI（避免動態包裹的 <span> 在重開時找不到節點而跳回章節開頭）
     function getStableBlockCfiForSpan(spanEl) {
       try {
         if (!rendition || !spanEl) return null;
@@ -1090,7 +1090,6 @@
       }, 300);
     }
 
-    // 切換分頁、切去其他 App 或關閉視窗時立即存檔，防止進度遺失
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         flushSaveProgressNow(true);
@@ -1572,7 +1571,6 @@
               sentences[targetIdx].classList.add('tts-highlight');
               updateCurrentAnchorFromSentence(targetIdx);
 
-              // 等待字體排版穩定後，驗證該句是否真的落在目前可視頁面中；若偏移則精準對齊該句頁面
               setTimeout(() => {
                 const spanEl = sentences[targetIdx];
                 if (spanEl && rendition) {
@@ -1617,7 +1615,6 @@
 
             if (!isRestoringLocation) {
               if (!isReading) {
-                // 手動翻頁時同步更新目前畫面的第一句，確保 cfi 與 sentenceIndex 永遠一致
                 findFirstVisibleSentence();
                 if (sentences[currentSentenceIndex]) {
                   updateCurrentAnchorFromSentence(currentSentenceIndex);
@@ -1639,7 +1636,7 @@
       }
     }
 
-    // ================= 閱讀主題、語音清單與長句逐段跳頁核心 =================
+    // ================= 閱讀主題、語音清單與長句跨頁精準同步核心 =================
     document.getElementById('theme-btn').addEventListener('click', (e) => {
       isDarkMode = !isDarkMode;
       document.body.classList.toggle('dark-mode', isDarkMode);
@@ -1816,9 +1813,9 @@
       });
     }
 
-    // 切分長句時保留每個短語在原句 textContent 中的精確起訖字元位置 [start, end]
+    // 修正 1：縮小語音切分粒度（約 16 字），並保留每個短語在原句的精確字元區間 [start, end]
     function splitIntoSpeechChunksWithOffsets(rawText) {
-      const maxLen = 52;
+      const maxLen = 16;
       const chunks = [];
 
       function pushSlice(sliceStart, sliceEnd) {
@@ -1838,7 +1835,7 @@
         return chunks.length > 0 ? chunks : [{ text: rawText.trim(), start: 0, end: rawText.length }];
       }
 
-      const tokenRegex = /[^，,、：:；;—…–]+(?:[，,、：:；;—…–]+|$)/g;
+      const tokenRegex = /[^，,、：:；;—…–\s]+(?:[，,、：:；;—…–\s]+|$)/g;
       let match;
       let bufStart = null;
       let bufEnd = 0;
@@ -1858,18 +1855,13 @@
           bufEnd = partEnd;
         }
 
-        // 若單一無標點長串本身就超過上限，再細切成短段並精確保留索引
-        if (bufEnd - bufStart > maxLen) {
-          let cursor = bufStart;
-          while (bufEnd - cursor > maxLen) {
-            let cutAt = cursor + maxLen;
-            const sub = rawText.slice(cursor, cutAt);
-            const spaceIdx = sub.lastIndexOf(' ');
-            if (spaceIdx > 22) cutAt = cursor + spaceIdx;
-            pushSlice(cursor, cutAt);
-            cursor = cutAt;
-          }
-          bufStart = cursor < bufEnd ? cursor : null;
+        while (bufStart !== null && bufEnd - bufStart > maxLen) {
+          let cutAt = bufStart + maxLen;
+          const sub = rawText.slice(bufStart, cutAt);
+          const spaceIdx = sub.lastIndexOf(' ');
+          if (spaceIdx > 6) cutAt = bufStart + spaceIdx + 1;
+          pushSlice(bufStart, cutAt);
+          bufStart = cutAt < bufEnd ? cutAt : null;
         }
       }
 
@@ -1925,39 +1917,44 @@
       }
     }
 
-    // 根據目前朗讀到的短語實際位置決定是否自動翻頁（支援長句讀到一半先跳頁）
-    function alignViewportToChunk(spanEl, chunkObj) {
-      const pos = getSpanViewportPosition(spanEl, chunkObj.start, chunkObj.end);
+    // 修正 2：只看目前正在朗讀的字元起點 (firstLeft) 是否已進入下一頁，不再因結尾跨頁而提前跳頁
+    function alignViewportToCharRange(spanEl, charStart, charEnd) {
+      if (isTurningPage || !rendition) return;
+      const pos = getSpanViewportPosition(spanEl, charStart, charEnd);
       if (!pos) return;
 
-      const { firstLeft, lastLeft, visibleWidth } = pos;
+      const { firstLeft, visibleWidth } = pos;
 
-      if (firstLeft >= visibleWidth - 12 || lastLeft >= visibleWidth - 12) {
-        // 目前短語已進入下一頁，或正在從本頁末尾跨入下一頁 -> 立即翻頁跟隨
+      if (firstLeft >= visibleWidth - 8) {
+        isTurningPage = true;
+        const turnDone = () => { isTurningPage = false; };
+
         if (firstLeft >= visibleWidth * 1.8) {
           try {
             const contents = rendition.getContents();
             const cfi = contents && contents[0] ? contents[0].cfiFromNode(spanEl) : null;
             if (cfi) {
-              rendition.display(cfi);
+              rendition.display(cfi).finally(turnDone);
               return;
             }
           } catch (e) {}
         }
-        rendition.next();
-      } else if (firstLeft < -12) {
-        // 若使用者手動往後翻頁後點擊前面的句子，自動翻回該句所在頁
+        rendition.next().finally(turnDone);
+      } else if (firstLeft < -8) {
+        isTurningPage = true;
+        const turnDone = () => { isTurningPage = false; };
+
         if (firstLeft < -visibleWidth * 1.8) {
           try {
             const contents = rendition.getContents();
             const cfi = contents && contents[0] ? contents[0].cfiFromNode(spanEl) : null;
             if (cfi) {
-              rendition.display(cfi);
+              rendition.display(cfi).finally(turnDone);
               return;
             }
           } catch (e) {}
         }
-        rendition.prev();
+        rendition.prev().finally(turnDone);
       }
     }
 
@@ -2031,10 +2028,9 @@
         return;
       }
 
-      // 每一段開始發音前，即時檢查該短語是否跨入下一頁，若已跨頁則先翻頁再讀
       const targetSpan = sentences[currentSentenceIndex];
       if (targetSpan) {
-        alignViewportToChunk(targetSpan, chunkObj);
+        alignViewportToCharRange(targetSpan, chunkObj.start, chunkObj.end);
       }
 
       cancelSpeechEngine();
@@ -2045,6 +2041,16 @@
 
       const utterance = new SpeechSynthesisUtterance(chunkText);
       activeUtterance = utterance;
+
+      // 修正 3：支援字詞邊界事件 (onboundary) 的瀏覽器，讀到跨頁的那一個字時即時翻頁
+      utterance.onboundary = (event) => {
+        if (!isReading || !targetSpan) return;
+        if (typeof event.charIndex === 'number') {
+          const absStart = chunkObj.start + event.charIndex;
+          const absEnd = Math.min(chunkObj.end, absStart + (event.charLength || 1));
+          alignViewportToCharRange(targetSpan, absStart, absEnd);
+        }
+      };
 
       const hasChinese = /[\u4e00-\u9fa5]/.test(chunkText);
       if (hasChinese) {
@@ -2083,7 +2089,7 @@
         advanceChunk();
       };
 
-      const estimatedMs = Math.max(6000, Math.round((chunkText.length / (3.2 * rate)) * 1000) + 4500);
+      const estimatedMs = Math.max(5000, Math.round((chunkText.length / (3.2 * rate)) * 1000) + 4000);
       speechWatchdog = setTimeout(() => {
         if (isReading && !settled) {
           if (synth) synth.cancel();
@@ -2199,17 +2205,32 @@
     document.getElementById('tap-left').addEventListener('click', goPrevPage);
     document.getElementById('tap-right').addEventListener('click', goNextPage);
 
+    // 修正 4：調整字體大小後重新對齊當前朗讀句子，避免字體變大把正在讀的句子推去下一頁
     document.getElementById('font-inc').addEventListener('click', () => {
       fontSize = Math.min(200, fontSize + 10);
       document.getElementById('font-label').textContent = fontSize + '%';
-      if (rendition) rendition.themes.fontSize(fontSize + '%');
+      if (rendition) {
+        rendition.themes.fontSize(fontSize + '%');
+        setTimeout(() => {
+          if (sentences[currentSentenceIndex]) {
+            alignViewportToCharRange(sentences[currentSentenceIndex], 0, 1);
+          }
+        }, 120);
+      }
       saveCurrentPrefsToUser(true);
     });
 
     document.getElementById('font-dec').addEventListener('click', () => {
       fontSize = Math.max(80, fontSize - 10);
       document.getElementById('font-label').textContent = fontSize + '%';
-      if (rendition) rendition.themes.fontSize(fontSize + '%');
+      if (rendition) {
+        rendition.themes.fontSize(fontSize + '%');
+        setTimeout(() => {
+          if (sentences[currentSentenceIndex]) {
+            alignViewportToCharRange(sentences[currentSentenceIndex], 0, 1);
+          }
+        }, 120);
+      }
       saveCurrentPrefsToUser(true);
     });
 
@@ -2227,6 +2248,13 @@
         wakeLock = null;
       }
     }
+
+    // 修正 5：分頁切回前景時若仍在朗讀，自動重新申請 Screen Wake Lock（系統切背景會自動釋放）
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && isReading) {
+        requestWakeLock();
+      }
+    });
 
     // ================= 啟動初始化 =================
     window.addEventListener('load', async () => {
