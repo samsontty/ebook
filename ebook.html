@@ -3,20 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多用戶雲端語音閱讀器 v22</title>
-  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=bYR15J-Jf4VRiq9EZcU0MeNpnnYcEhH5Z1IEnRWCdMyZA380_OWoAXrGPyR-AX87J_UuF-YJUAbva6jE872UZm49spnDOGA8g1HgCkeJuJohpLT4t7N5KF-Vuk5nXX7E07JP-c5upYfPnwwdgDGKU7BpRfxtvKB-Meafd93gKd2HL1ecx8r9x1KtkOMFFdHxcUo6e4CTJbyqfmA9zUkrNq5-s45rZaNKsH3iIup1Qu37wEBJM2z8t9xJ11z7YEVHUHRtEF5IZzYGREdc_96hClx3GLiz6kVS1-7AzbxCxr398m8I6QYsVC5ntcvSRGhm" charset="UTF-8"></script><script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <script>
-    if (typeof JSZip === 'undefined') {
-      document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"><\/script>');
-    }
-  </script>
-  <script src="https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js"></script>
-  <script>
-    if (typeof ePub === 'undefined') {
-      document.write('<script src="https://unpkg.com/epubjs@0.3.93/dist/epub.min.js"><\/script>');
-    }
-  </script>
-  <style>
+  <title>多用戶雲端語音閱讀器 v26</title>
+
+  <script type="text/javascript" src="https://me.kis.v2.scr.kaspersky-labs.com/FD126C42-EBFA-4E12-B309-BB3FDD723AC1/main.js?attr=eJ7xjxKrVgLj_l2EnS7T5iLMKm1ZOKMKWp8goa77xvQ2nnkZRkGSEGHqVhr9bQFAhmzT-oPyy2o_qsZx23w1Nuk5o6xXjU0rYNK5GSn8PZJRwKb7pn6Nz24AYod2hwCKcgXyqCSokMRkwb_2KY9F2CRyUvamixpBh5AqX-kFzlKEdR4K9LsL-DqFAun2uCncA3kPucLbJ5u1SPB7-yDvqZu4aYC7NlqYSH5QtTGKct38ha2OpOrBdbDBl8EGaHFoniCuBeXMlnX5cMGR4OiEmqBIkuvBzPj2BNkzcDcwOqCVyYLsthsUJ1DxtVAmoOIk" charset="UTF-8"></script><style>
     :root {
       --bg-color: #f7f4ed;
       --text-color: #222222;
@@ -52,6 +41,7 @@
       color: var(--text-color);
       display: flex;
       flex-direction: column;
+      height: 100vh;
       height: 100dvh;
       overflow: hidden;
     }
@@ -382,7 +372,7 @@
 
   <main id="viewer-wrapper">
     <div id="placeholder">
-      <h2>📖 多用戶雲端語音閱讀器 v22</h2>
+      <h2>📖 多用戶雲端語音閱讀器 v26</h2>
       <p>支援<b>整句連貫朗讀（僅在跨頁邊界精準切分）</b>、<b>MP3 + JSON 外部有聲書</b>與<b>跨裝置句子級精準同步</b>。</p>
       <p id="lib-check" style="margin-top: 12px; font-size: 13px; color: #2563eb;">正在初始化閱讀引擎與用戶空間...</p>
     </div>
@@ -572,6 +562,16 @@
       return sha256Bytes(new TextEncoder().encode(str));
     }
 
+    async function sha256ArrayBufferFast(arrayBuffer) {
+      try {
+        if (window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === 'function') {
+          const hashBuf = await window.crypto.subtle.digest('SHA-256', arrayBuffer);
+          return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+      } catch (e) {}
+      return sha256Bytes(new Uint8Array(arrayBuffer));
+    }
+
     function sanitizeFirebaseKey(str) {
       return String(str || '').replace(/[.#$\[\]\/]/g, '_').trim();
     }
@@ -638,7 +638,7 @@
 
     // ================= MP3 + JSON 外部有聲書雙向同步引擎 =================
     const mp3AudioPlayer = document.createElement('audio');
-    mp3AudioPlayer.preload = 'auto';
+    mp3AudioPlayer.preload = 'none';
     let mp3BlobUrl = null;
     let mp3FileName = '';
     let jsonFileName = '';
@@ -973,7 +973,7 @@
       bgAudio = document.createElement('audio');
       bgAudio.src = createSilentWavUrl();
       bgAudio.loop = true;
-      bgAudio.preload = 'auto';
+      bgAudio.preload = 'none';
       bgAudio.volume = 0.002;
       bgArtworkUrl = createBookArtworkDataUrl();
 
@@ -1229,8 +1229,22 @@
     const STORE_FILES = 'files';
     const STORE_USER_BOOKS = 'userBooks';
 
+    function promiseWithTimeout(promise, ms, fallbackVal = null) {
+      return Promise.race([
+        promise,
+        new Promise((resolve) => setTimeout(() => resolve(fallbackVal), ms))
+      ]);
+    }
+
     function openDB() {
       return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            reject(new Error('IndexedDB open timeout'));
+          }
+        }, 2000);
         const req = indexedDB.open(DB_NAME, 1);
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
@@ -1241,8 +1255,15 @@
             db.createObjectStore(STORE_USER_BOOKS, { keyPath: 'id' });
           }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          if (!settled) { settled = true; clearTimeout(timer); resolve(req.result); }
+        };
+        req.onerror = () => {
+          if (!settled) { settled = true; clearTimeout(timer); reject(req.error); }
+        };
+        req.onblocked = () => {
+          if (!settled) { settled = true; clearTimeout(timer); reject(new Error('IndexedDB blocked')); }
+        };
       });
     }
 
@@ -1283,13 +1304,29 @@
       } catch (e) {}
     }
 
-    async function getAllFiles() {
+    async function getAllFileMetas() {
       try {
         const db = await openDB();
         return new Promise((resolve) => {
           const tx = db.transaction(STORE_FILES, 'readonly');
-          const req = tx.objectStore(STORE_FILES).getAll();
-          req.onsuccess = () => resolve(req.result || []);
+          const store = tx.objectStore(STORE_FILES);
+          const list = [];
+          const req = store.openCursor();
+          req.onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (cursor) {
+              const val = cursor.value;
+              list.push({
+                fileHash: val.fileHash,
+                title: val.title,
+                identifier: val.identifier,
+                hasData: !!(val.data && val.data.byteLength > 0)
+              });
+              cursor.continue();
+            } else {
+              resolve(list);
+            }
+          };
           req.onerror = () => resolve([]);
         });
       } catch (e) {
@@ -1324,6 +1361,16 @@
       return url;
     }
 
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     async function pushUserPatchToFirebase(user, payload, useKeepalive = false) {
       if (!user || !user.firebaseUrl || !user.userKey) return;
       try {
@@ -1345,7 +1392,7 @@
       if (!user || !user.firebaseUrl || !user.userKey) return;
       try {
         syncBadge.textContent = '🔄 同步中...';
-        const res = await fetch(`${user.firebaseUrl}/users/${user.userKey}.json`);
+        const res = await fetchWithTimeout(`${user.firebaseUrl}/users/${user.userKey}.json`, {}, 4000);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const cloudData = await res.json();
 
@@ -1786,11 +1833,26 @@
         const exact = await dbGet(STORE_FILES, userBookRecord.fileHash);
         if (exact) return exact;
       }
-      const allFiles = await getAllFiles();
-      return allFiles.find(f =>
+      const allMetas = await getAllFileMetas();
+      const matchedMeta = allMetas.find(f =>
         (userBookRecord.identifier && f.identifier === userBookRecord.identifier) ||
         (userBookRecord.title && f.title === userBookRecord.title)
-      ) || null;
+      );
+      if (matchedMeta) {
+        return await dbGet(STORE_FILES, matchedMeta.fileHash);
+      }
+      return null;
+    }
+
+    async function hasMatchingFileInDB(userBookRecord, cachedMetas = null) {
+      const metas = cachedMetas || await getAllFileMetas();
+      return metas.some(f =>
+        f.hasData && (
+          (userBookRecord.fileHash && f.fileHash === userBookRecord.fileHash) ||
+          (userBookRecord.identifier && f.identifier === userBookRecord.identifier) ||
+          (userBookRecord.title && f.title === userBookRecord.title)
+        )
+      );
     }
 
     async function renderBookshelf() {
@@ -1805,10 +1867,10 @@
         return;
       }
 
+      const allMetas = await getAllFileMetas();
       shelfList.innerHTML = '';
       for (const item of userBooks) {
-        const fileObj = await findMatchingFileInDB(item);
-        const hasLocalFile = !!(fileObj && fileObj.data);
+        const hasLocalFile = await hasMatchingFileInDB(item, allMetas);
         const isCurrent = item.bookKey === currentBookKey;
         const pct = Math.round((item.percentage || 0) * 100);
         const dateStr = new Date(item.updatedAt || Date.now()).toLocaleDateString();
@@ -1823,11 +1885,17 @@
           <button class="danger" title="移除紀錄">刪除</button>
         `;
 
-        card.querySelector('.card-info').addEventListener('click', () => {
+        card.querySelector('.card-info').addEventListener('click', async () => {
           closeAllDrawers();
           if (hasLocalFile) {
-            loadBookIntoViewer(item, fileObj.data);
-          } else {
+            statusBar.textContent = `正在開啟《${item.title}》...`;
+            const fileObj = await findMatchingFileInDB(item);
+            if (fileObj && fileObj.data) {
+              loadBookIntoViewer(item, fileObj.data);
+              return;
+            }
+          }
+          {
             statusBar.textContent = `請選擇《${item.title}》的 .epub 檔案以銜接雲端進度 (${pct}%)`;
             bookInput.click();
           }
@@ -1898,9 +1966,11 @@
       const file = e.target.files && e.target.files[0];
       if (!file) return;
 
-      if (typeof ePub === 'undefined' || typeof JSZip === 'undefined') {
+      statusBar.textContent = '正在確認閱讀引擎...';
+      const libsOk = await ensureReaderLibs();
+      if (!libsOk) {
         e.target.value = '';
-        alert('閱讀引擎尚未載入完成，請確認網路連線並透過網址（https://）開啟此網頁。');
+        alert('閱讀引擎載入失敗，請確認網路連線並透過網址（https://）開啟此網頁。');
         return;
       }
 
@@ -1920,14 +1990,27 @@
           throw new Error('這不是有效的 EPUB/ZIP 格式檔案，請確認選擇的是 .epub 檔');
         }
 
-        statusBar.textContent = '正在計算書籍指紋並比對雲端進度...';
-        const fileHash = sha256Bytes(new Uint8Array(arrayBuffer));
+        statusBar.textContent = '正在計算書籍指紋並讀取書目資訊...';
+        const fileHash = await sha256ArrayBufferFast(arrayBuffer);
 
-          const tempBook = ePub(arrayBuffer);
-          const meta = await tempBook.loaded.metadata.catch(() => ({}));
-          const internalTitle = (meta.title || '').trim() || fallbackTitle;
-          const internalId = sanitizeFirebaseKey(meta.identifier || '');
-          tempBook.destroy();
+        let internalTitle = fallbackTitle;
+        let internalId = '';
+        try {
+          const zip = await JSZip.loadAsync(arrayBuffer);
+          const containerFile = zip.file('META-INF/container.xml');
+          if (containerFile) {
+            const containerXml = await containerFile.async('string');
+            const opfMatch = containerXml.match(/full-path=["']([^"']+)["']/i);
+            if (opfMatch && opfMatch[1] && zip.file(opfMatch[1])) {
+              const opfXml = await zip.file(opfMatch[1]).async('string');
+              const doc = new DOMParser().parseFromString(opfXml, 'application/xml');
+              const titleEl = doc.getElementsByTagNameNS('*', 'title')[0] || doc.querySelector('title');
+              const idEl = doc.getElementsByTagNameNS('*', 'identifier')[0] || doc.querySelector('identifier');
+              if (titleEl && titleEl.textContent.trim()) internalTitle = titleEl.textContent.trim();
+              if (idEl && idEl.textContent.trim()) internalId = sanitizeFirebaseKey(idEl.textContent.trim());
+            }
+          }
+        } catch (metaErr) {}
 
           await dbPut(STORE_FILES, {
             fileHash,
@@ -2014,8 +2097,10 @@
     }
 
     function loadBookIntoViewer(record, arrayBuffer) {
+      const loadStartTs = performance.now();
       try {
         stopReading(false);
+        statusBar.textContent = `正在解析《${record.title}》...`;
         currentBookKey = record.bookKey;
         currentBookTitle = record.title;
         currentChapterLabel = '';
@@ -2050,14 +2135,15 @@
         const displayPromise = initialTargetCfi ? rendition.display(initialTargetCfi) : rendition.display();
 
         displayPromise.then(() => {
+          const elapsedSec = ((performance.now() - loadStartTs) / 1000).toFixed(2);
           placeholder.style.display = 'none';
           playBtn.disabled = false;
           prevBtn.disabled = false;
           nextBtn.disabled = false;
           const pct = Math.round((record.percentage || 0) * 100);
           statusBar.textContent = initialTargetCfi
-            ? `已還原至上次閱讀位置 (${pct}%)，按「朗讀」繼續`
-            : '載入完成！點擊任意句子或按「朗讀」';
+            ? `已還原至上次閱讀位置 (${pct}% · ${elapsedSec}s)，按「朗讀」繼續`
+            : `載入完成 (${elapsedSec}s)！點擊任意句子或按「朗讀」`;
         }).catch(() => {
           isRestoringLocation = false;
           pendingRestore = null;
@@ -2069,7 +2155,7 @@
           });
         });
 
-        book.ready.then(() => book.locations.generate(1024)).catch(() => {});
+        // 移除耗時的全書隱藏 iframe 掃描 (locations.generate)，改用零延遲章節權重計算閱讀百分比
 
         rendition.on('rendered', () => {
           prepareSentencesInView();
@@ -2118,8 +2204,12 @@
           if (location && location.start) {
             const cfi = location.start.cfi;
             let pct = location.start.percentage || 0;
-            if (book.locations && book.locations.length() > 0) {
-              pct = book.locations.percentageFromCfi(cfi) || pct;
+            if ((!pct || pct === 0) && book && book.spine && book.spine.spineItems && book.spine.spineItems.length > 0) {
+              const totalSpine = book.spine.spineItems.length;
+              const sIdx = typeof location.start.index === 'number' ? location.start.index : 0;
+              const displayedPage = (location.start.displayed && location.start.displayed.page) ? location.start.displayed.page : 1;
+              const displayedTotal = (location.start.displayed && location.start.displayed.total) ? location.start.displayed.total : 1;
+              pct = Math.min(0.999, Math.max(0, (sIdx + (displayedPage - 1) / Math.max(1, displayedTotal)) / totalSpine));
             }
             currentPercentage = pct;
             updateMediaSessionMetadata();
@@ -2255,14 +2345,22 @@
       }
     });
 
-    loadVoices();
-    if (synth && synth.onvoiceschanged !== undefined) {
-      synth.onvoiceschanged = loadVoices;
+    function initVoicesDeferred() {
+      try {
+        loadVoices();
+        if (synth && synth.onvoiceschanged !== undefined) {
+          synth.onvoiceschanged = loadVoices;
+        }
+        let voiceRetry = 0;
+        const voiceInterval = setInterval(() => {
+          try {
+            if (loadVoices() || ++voiceRetry > 10) clearInterval(voiceInterval);
+          } catch (e) {
+            clearInterval(voiceInterval);
+          }
+        }, 400);
+      } catch (e) {}
     }
-    let voiceRetry = 0;
-    const voiceInterval = setInterval(() => {
-      if (loadVoices() || ++voiceRetry > 12) clearInterval(voiceInterval);
-    }, 300);
 
     function prepareSentencesInView() {
       sentences = [];
@@ -2286,6 +2384,31 @@
           }
         }
 
+        if (!body.dataset.ttsDelegated) {
+          body.dataset.ttsDelegated = '1';
+          body.addEventListener('click', (ev) => {
+            const span = ev.target && ev.target.closest ? ev.target.closest('.tts-sentence') : null;
+            if (!span) return;
+            const idx = Number(span.dataset.ttsIdx);
+            if (!Number.isInteger(idx) || idx < 0 || idx >= sentences.length) return;
+            ev.stopPropagation();
+            isRestoringLocation = false;
+            pendingRestore = null;
+            if (!isReading) {
+              isReading = true;
+              playBtn.textContent = '⏸️ 暫停';
+              stopBtn.disabled = false;
+              requestWakeLock();
+            }
+            startBackgroundMediaSession();
+            if (engineModeSelect.value === 'mp3json') {
+              startMp3JsonPlayback(idx);
+            } else {
+              startSpeakingSentence(idx);
+            }
+          });
+        }
+
         textNodes.forEach(textNode => {
           const text = textNode.nodeValue;
           const parts = text.match(/[^。！？；.!?\n]+(?:[。！？；.!?\n]+[」』”’）\)]*|[」』”’）\)]+|$)/g) || [text];
@@ -2296,26 +2419,7 @@
               const span = doc.createElement('span');
               span.textContent = part;
               span.className = 'tts-sentence';
-              const idx = sentences.length;
-
-              span.addEventListener('click', (ev) => {
-                ev.stopPropagation();
-                isRestoringLocation = false;
-                pendingRestore = null;
-                if (!isReading) {
-                  isReading = true;
-                  playBtn.textContent = '⏸️ 暫停';
-                  stopBtn.disabled = false;
-                  requestWakeLock();
-                }
-                startBackgroundMediaSession();
-                if (engineModeSelect.value === 'mp3json') {
-                  startMp3JsonPlayback(idx);
-                } else {
-                  startSpeakingSentence(idx);
-                }
-              });
-
+              span.dataset.ttsIdx = sentences.length;
               fragment.appendChild(span);
               sentences.push(span);
             } else {
@@ -2786,12 +2890,28 @@
     });
 
     function findFirstVisibleSentence() {
-      for (let i = 0; i < sentences.length; i++) {
-        const pos = getSpanViewportPosition(sentences[i], 0, sentences[i].textContent.length);
-        if (pos && pos.firstLeft >= -5 && pos.firstLeft < pos.visibleWidth - 10) {
-          currentSentenceIndex = i;
-          return;
+      const n = sentences.length;
+      if (n === 0) return;
+      let lo = 0;
+      let hi = n - 1;
+      let firstVisible = -1;
+
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const pos = getSpanViewportPosition(sentences[mid], 0, Math.min(4, sentences[mid].textContent.length));
+        if (!pos) break;
+        if (pos.firstLeft >= -5) {
+          if (pos.firstLeft < pos.visibleWidth - 10) {
+            firstVisible = mid;
+          }
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
         }
+      }
+
+      if (firstVisible !== -1) {
+        currentSentenceIndex = firstVisible;
       }
     }
 
@@ -2897,31 +3017,118 @@
       }
     }
 
-    // ================= 啟動初始化 =================
-    window.addEventListener('DOMContentLoaded', async () => {
-      const proto = window.location.protocol;
-      if (proto === 'content:' || proto === 'file:') {
-        libCheck.style.color = '#d97706';
-        libCheck.innerHTML = '⚠️ 偵測到您正以本機檔案（' + proto + '）開啟。<br>手機 Chrome 基於安全限制會封鎖本機網頁的儲存與電子書渲染，請改用 <b>GitHub Pages / Netlify 網址</b>開啟！';
-      }
+    // ================= 多 CDN 競速載入引擎與零阻塞啟動 =================
+    let readerLibsPromise = null;
 
-      if (typeof JSZip === 'undefined' || typeof ePub === 'undefined') {
-        libCheck.style.color = '#dc2626';
-        libCheck.innerHTML = '⚠️ <b>無法載入閱讀引擎！</b><br>請確認網路連線正常，並使用網址（https://）透過 Chrome 開啟。';
-        statusBar.textContent = '錯誤：缺少 ePub 引擎';
-        return;
-      }
+    function loadScriptRace(checkFn, urls, timeoutMs = 7000) {
+      if (checkFn()) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        let done = false;
+        let failedCount = 0;
+        const scripts = [];
 
-      initBackgroundMediaKeepAlive();
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          scripts.forEach(s => {
+            if (!ok && s.parentNode) s.parentNode.removeChild(s);
+          });
+          resolve(ok);
+        };
+
+        const timer = setTimeout(() => finish(checkFn()), timeoutMs);
+
+        urls.forEach((url) => {
+          const s = document.createElement('script');
+          s.src = url;
+          s.async = true;
+          s.onload = () => {
+            if (checkFn()) finish(true);
+          };
+          s.onerror = () => {
+            failedCount++;
+            if (failedCount >= urls.length && !checkFn()) finish(false);
+          };
+          scripts.push(s);
+          document.head.appendChild(s);
+        });
+      });
+    }
+
+    function ensureReaderLibs() {
+      if (typeof JSZip !== 'undefined' && typeof ePub !== 'undefined') {
+        return Promise.resolve(true);
+      }
+      if (readerLibsPromise) return readerLibsPromise;
+
+      readerLibsPromise = (async () => {
+        const jszipOk = await loadScriptRace(
+          () => typeof JSZip !== 'undefined',
+          [
+            'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+            'https://unpkg.com/jszip@3.10.1/dist/jszip.min.js',
+            'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'
+          ],
+          7000
+        );
+        if (!jszipOk) {
+          readerLibsPromise = null;
+          return false;
+        }
+        const epubOk = await loadScriptRace(
+          () => typeof ePub !== 'undefined',
+          [
+            'https://cdnjs.cloudflare.com/ajax/libs/epub.js/0.3.93/epub.min.js',
+            'https://unpkg.com/epubjs@0.3.93/dist/epub.min.js',
+            'https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js'
+          ],
+          7000
+        );
+        if (!epubOk) {
+          readerLibsPromise = null;
+          return false;
+        }
+        return true;
+      })();
+
+      return readerLibsPromise;
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
       const activeUser = getActiveUser();
       applyUserPrefsToUI(activeUser);
+      libCheck.style.color = '#16a34a';
+      libCheck.textContent = `✅ 歡迎 ${activeUser.username}！請點「📂 開書」匯入電子書`;
+      statusBar.textContent = '準備就緒';
 
-      if (activeUser.firebaseUrl) {
-        libCheck.textContent = `正在與雲端同步 ${activeUser.username} 的最新閱讀進度...`;
-        await syncWithFirebase(activeUser, false);
-      }
-
-      await loadLastBookForUser(getActiveUser());
+      // 讓瀏覽器先完成首次畫面繪製，再非同步初始化語音清單與本機書櫃
+      requestAnimationFrame(() => {
+        setTimeout(async () => {
+          initVoicesDeferred();
+          try {
+            const userBooks = await promiseWithTimeout(getUserBooks(activeUser.userId), 1500, []);
+            if (userBooks && userBooks.length > 0) {
+              const bootTs = performance.now();
+              libCheck.style.color = '#2563eb';
+              libCheck.textContent = '正在載入閱讀引擎以還原上次書籍...';
+              const libsReady = await ensureReaderLibs();
+              if (!libsReady) {
+                libCheck.style.color = '#dc2626';
+                libCheck.innerHTML = '⚠️ <b>無法載入閱讀引擎！</b><br>請確認網路連線正常後重新整理。';
+                statusBar.textContent = '錯誤：缺少 ePub 引擎';
+                return;
+              }
+              const cdnSec = ((performance.now() - bootTs) / 1000).toFixed(2);
+              libCheck.textContent = `閱讀引擎就緒 (${cdnSec}s)，正在開啟上次書籍...`;
+              await loadLastBookForUser(activeUser);
+            }
+            if (activeUser.firebaseUrl) {
+              syncWithFirebase(activeUser, true);
+            }
+          } catch (e) {}
+        }, 80);
+      });
     });
   </script>
 </body>
