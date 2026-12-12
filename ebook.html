@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>多用戶雲端語音閱讀器 v22</title>
+  <title>多用戶雲端語音閱讀器 v26 (秒開無卡頓百分比跳轉 + 跨裝置差異選擇視窗)</title>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js"></script>
   <style>
@@ -326,6 +326,46 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+    .modal-card {
+      background: var(--panel-bg);
+      color: var(--text-color);
+      border: 1px solid var(--border-color);
+      border-radius: 14px;
+      width: 100%;
+      max-width: 440px;
+      padding: 18px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .diff-box {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-color);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .diff-box.cloud-box {
+      border-left: 4px solid var(--primary-color);
+    }
+    .diff-box.local-box {
+      border-left: 4px solid var(--success-color);
+    }
   </style>
 </head>
 <body>
@@ -344,13 +384,14 @@
   </header>
 
   <div id="book-banner">
-    <span id="book-title">尚未載入書籍</span>
+    <span id="book-title" style="flex:1;">尚未載入書籍</span>
+    <button id="jump-pct-quick-btn" disabled style="padding:2px 8px; font-size:11px; border-radius:6px;" title="點擊直接跳轉至指定百分比">📍 0%</button>
     <span id="sync-badge">⚪ 單機模式</span>
   </div>
 
   <main id="viewer-wrapper">
     <div id="placeholder">
-      <h2>📖 雲端語音閱讀器 v22</h2>
+      <h2>📖 雲端語音閱讀器 v26</h2>
       <p><b>全書自動雲端同步</b>：匯入新書自動切片上傳至資料庫，在另一台裝置登入同一帳號即可直接開啟該書與最新進度。</p>
       <p id="lib-check" style="margin-top: 12px; font-size: 13px; color: #2563eb;">正在初始化引擎與用戶空間...</p>
     </div>
@@ -360,6 +401,50 @@
   </main>
 
   <div id="status-bar">準備就緒</div>
+
+  <!-- 輕量獨立百分比跳轉視窗 -->
+  <div id="jump-pct-modal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:380px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="font-size:16px;">🎯 跳轉至指定閱讀進度</strong>
+        <button id="jump-pct-close-btn" style="padding:4px 8px;">✕</button>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px; margin-top:4px;">
+        <input type="range" id="jump-pct-slider" min="0" max="100" step="1" value="0" style="flex:1; accent-color:var(--primary-color); cursor:pointer; height:28px;">
+        <input type="number" id="jump-pct-input" inputmode="decimal" min="0" max="100" step="0.1" value="0" style="width:76px; padding:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-color); color:var(--text-color); font-size:16px; text-align:center;">
+        <span style="font-size:14px; font-weight:600;">%</span>
+      </div>
+      <div style="display:flex; gap:6px; justify-content:space-between;">
+        <button type="button" class="jump-preset-btn" data-pct="0" style="flex:1; padding:6px 0; font-size:12px;">0%</button>
+        <button type="button" class="jump-preset-btn" data-pct="25" style="flex:1; padding:6px 0; font-size:12px;">25%</button>
+        <button type="button" class="jump-preset-btn" data-pct="50" style="flex:1; padding:6px 0; font-size:12px;">50%</button>
+        <button type="button" class="jump-preset-btn" data-pct="75" style="flex:1; padding:6px 0; font-size:12px;">75%</button>
+        <button type="button" class="jump-preset-btn" data-pct="100" style="flex:1; padding:6px 0; font-size:12px;">100%</button>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:4px;">
+        <button id="jump-pct-cancel-btn" style="flex:1; padding:10px;">取消</button>
+        <button id="jump-pct-go-btn" class="primary" style="flex:1; padding:10px;">立即跳轉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 跨裝置進度差異確認視窗 -->
+  <div id="sync-conflict-modal" class="modal-backdrop">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="font-size:16px;">☁️ 偵測到其他裝置的閱讀進度</strong>
+      </div>
+      <p style="font-size:13px; color:var(--sub-text); line-height:1.5;">
+        伺服器上的最新進度是由另一台裝置保存的，且與本機目前位置不同。請選擇要使用的進度：
+      </p>
+      <div id="conflict-cloud-detail" class="diff-box cloud-box"></div>
+      <div id="conflict-local-detail" class="diff-box local-box"></div>
+      <div style="display:flex; gap:8px; margin-top:4px;">
+        <button id="conflict-use-local-btn" style="flex:1; padding:10px;">📱 保留本機位置</button>
+        <button id="conflict-use-cloud-btn" class="primary" style="flex:1; padding:10px;">☁️ 載入伺服器位置</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 多用戶與雲端同步抽屜面板 -->
   <div id="user-panel" class="drawer-panel">
@@ -373,6 +458,10 @@
     </div>
 
     <div id="cloud-debug-box" style="padding:10px; border-radius:8px; background:var(--bg-color); border:1px solid var(--border-color); font-size:12px; line-height:1.6;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; padding-bottom:4px; border-bottom:1px dashed var(--border-color);">
+        <span><strong>🖥️ 本機裝置：</strong><span id="debug-device-name"></span></span>
+        <button id="rename-device-btn" style="padding:2px 8px; font-size:11px;">✏️ 改名</button>
+      </div>
       <div><strong>📱 本機目前記憶：</strong><span id="debug-local-pos">尚未載入</span></div>
       <div><strong>☁️ 雲端實際保存：</strong><span id="debug-cloud-pos">尚未查詢（點右上「查雲端存檔」）</span></div>
     </div>
@@ -394,9 +483,12 @@
   <!-- 章節目錄抽屜面板 -->
   <div id="toc-panel" class="drawer-panel">
     <div class="drawer-header">
-      <strong>📑 章節目錄（點擊跳轉）</strong>
+      <strong>📑 章節目錄與進度跳轉</strong>
       <button class="drawer-close" style="padding:4px 8px;">✕</button>
     </div>
+
+
+
     <div id="toc-list" style="display:flex; flex-direction:column;">
       <p style="font-size:13px; color:var(--sub-text);">尚未載入目錄</p>
     </div>
@@ -455,6 +547,43 @@
   </footer>
 
   <script>
+        // ================= 本機裝置識別管理 =================
+    const DEVICE_ID_KEY = 'epubReader_deviceId_v23';
+    const DEVICE_NAME_KEY = 'epubReader_deviceName_v23';
+
+    function detectDefaultDeviceName() {
+      const ua = navigator.userAgent || '';
+      if (/iPad/i.test(ua)) return 'iPad 平板';
+      if (/iPhone/i.test(ua)) return 'iPhone 手機';
+      if (/Android/i.test(ua)) {
+        return /Mobile/i.test(ua) ? 'Android 手機' : 'Android 平板';
+      }
+      if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac 電腦';
+      if (/Windows/i.test(ua)) return 'Windows 電腦';
+      return '網頁瀏覽器裝置';
+    }
+
+    function getLocalDeviceInfo() {
+      let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+      if (!deviceId) {
+        deviceId = 'dev_' + sha256String(Date.now() + '_' + Math.random() + '_' + navigator.userAgent).slice(0, 12);
+        localStorage.setItem(DEVICE_ID_KEY, deviceId);
+      }
+      let deviceName = localStorage.getItem(DEVICE_NAME_KEY);
+      if (!deviceName) {
+        deviceName = detectDefaultDeviceName();
+        localStorage.setItem(DEVICE_NAME_KEY, deviceName);
+      }
+      return { deviceId, deviceName };
+    }
+
+    function setLocalDeviceName(newName) {
+      const clean = (newName || '').trim();
+      if (!clean) return;
+      localStorage.setItem(DEVICE_NAME_KEY, clean);
+      updateLocalDebugDisplay();
+    }
+
     // ================= 平台偵測 =================
     const IS_ANDROID = /Android/i.test(navigator.userAgent);
     const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -1012,15 +1141,18 @@
 
     function formatBookRecordSummary(rec) {
       if (!rec || !rec.fileHash) return '無紀錄';
+      const dev = rec.deviceName ? `[${rec.deviceName}] ` : '';
       const spine = typeof rec.spineIndex === 'number' ? `第 ${rec.spineIndex + 1} 章` : '未知章節';
       const sent = typeof rec.sentenceIndex === 'number' ? `第 ${rec.sentenceIndex + 1} 句` : '第 1 句';
       const pct = Math.round((rec.percentage || 0) * 100);
       const txt = rec.sentenceText ? `「${rec.sentenceText.slice(0, 16)}...」` : '（無文字指紋）';
       const timeStr = rec.updatedAt ? new Date(rec.updatedAt).toLocaleTimeString() : '';
-      return `${spine} · ${sent} (${pct}%) ${txt} ${timeStr ? '[' + timeStr + ']' : ''}`;
+      return `${dev}${spine} · ${sent} (${pct}%) ${txt} ${timeStr ? '[' + timeStr + ']' : ''}`;
     }
 
     function updateLocalDebugDisplay() {
+      const devEl = document.getElementById('debug-device-name');
+      if (devEl) devEl.textContent = getLocalDeviceInfo().deviceName;
       const el = document.getElementById('debug-local-pos');
       if (!el) return;
       const user = getActiveUser();
@@ -1071,13 +1203,68 @@
       }
     }
 
+    function isDifferentBookLocation(localRec, cloudRec) {
+      if (!cloudRec || !cloudRec.fileHash) return false;
+      if (!localRec || !localRec.fileHash) return true;
+      if (localRec.fileHash !== cloudRec.fileHash) return true;
+      if ((localRec.spineIndex || 0) !== (cloudRec.spineIndex || 0)) return true;
+      if ((localRec.sentenceIndex || 0) !== (cloudRec.sentenceIndex || 0)) return true;
+      return false;
+    }
+
+    function formatConflictCardHtml(titleLabel, rec) {
+      if (!rec || !rec.fileHash) {
+        return `<div><strong>${titleLabel}</strong></div><div style="color:var(--sub-text); margin-top:4px;">尚無閱讀紀錄</div>`;
+      }
+      const dev = rec.deviceName || '未知裝置';
+      const bookName = rec.title ? `《${rec.title}》` : '未知書籍';
+      const spine = typeof rec.spineIndex === 'number' ? `第 ${rec.spineIndex + 1} 章` : '未知章節';
+      const sent = typeof rec.sentenceIndex === 'number' ? `第 ${rec.sentenceIndex + 1} 句` : '第 1 句';
+      const pct = Math.round((rec.percentage || 0) * 100);
+      const txt = rec.sentenceText ? `「${rec.sentenceText.slice(0, 28)}...」` : '（無文字指紋）';
+      const timeStr = rec.updatedAt ? new Date(rec.updatedAt).toLocaleString() : '未知時間';
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong>${titleLabel}</strong>
+          <span style="font-size:11px; padding:2px 6px; border-radius:4px; background:var(--panel-bg); border:1px solid var(--border-color);">🖥️ ${dev}</span>
+        </div>
+        <div style="margin-top:4px; font-weight:600;">${bookName} · ${spine} · ${sent} (${pct}%)</div>
+        <div style="margin-top:2px; color:var(--sub-text);">${txt}</div>
+        <div style="margin-top:2px; font-size:11px; color:var(--sub-text);">儲存時間：${timeStr}</div>
+      `;
+    }
+
+    function promptSyncConflictChoice(localRec, cloudRec) {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('sync-conflict-modal');
+        const cloudDetail = document.getElementById('conflict-cloud-detail');
+        const localDetail = document.getElementById('conflict-local-detail');
+        const btnCloud = document.getElementById('conflict-use-cloud-btn');
+        const btnLocal = document.getElementById('conflict-use-local-btn');
+
+        cloudDetail.innerHTML = formatConflictCardHtml('☁️ 伺服器最新紀錄', cloudRec);
+        localDetail.innerHTML = formatConflictCardHtml('📱 本機目前紀錄', localRec);
+
+        const cleanup = (choice) => {
+          modal.classList.remove('open');
+          btnCloud.onclick = null;
+          btnLocal.onclick = null;
+          resolve(choice);
+        };
+
+        btnCloud.onclick = () => cleanup('cloud');
+        btnLocal.onclick = () => cleanup('local');
+        modal.classList.add('open');
+      });
+    }
+
     async function syncWithFirebase(user, autoApplyNow = false) {
       if (!user || !user.firebaseUrl || !user.userKey) return;
       try {
         syncBadge.textContent = '🔄 同步中...';
         const [prefsRes, bookRes] = await Promise.all([
-          fetch(`${user.firebaseUrl}/users/${user.userKey}/prefs.json`),
-          fetch(`${user.firebaseUrl}/users/${user.userKey}/currentBook.json`)
+          fetch(`${user.firebaseUrl}/users/${user.userKey}/prefs.json?t=${Date.now()}`),
+          fetch(`${user.firebaseUrl}/users/${user.userKey}/currentBook.json?t=${Date.now()}`)
         ]);
         if (!prefsRes.ok || !bookRes.ok) throw new Error('讀取雲端狀態失敗');
 
@@ -1092,28 +1279,50 @@
         }
 
         const localBook = user.currentBook;
+        const { deviceId: myDeviceId } = getLocalDeviceInfo();
 
         if (cloudBook && cloudBook.fileHash) {
+          const isFromOtherDevice = cloudBook.deviceId && cloudBook.deviceId !== myDeviceId;
+          const hasDiff = isDifferentBookLocation(localBook, cloudBook);
+
+          if (isFromOtherDevice && hasDiff) {
+            // 伺服器上的紀錄是另一台裝置保存的，且位置與本機不同 -> 彈出視窗讓用戶選擇
+            const choice = await promptSyncConflictChoice(localBook, cloudBook);
+            if (choice === 'cloud') {
+              const isSameBook = localBook && localBook.fileHash === cloudBook.fileHash;
+              user = updateActiveUser(() => ({ currentBook: cloudBook }));
+              updateLocalDebugDisplay();
+              if (autoApplyNow) {
+                if (isSameBook && currentFileHash === cloudBook.fileHash && rendition) {
+                  await navigateToSavedPosition(cloudBook);
+                } else {
+                  await loadSingleBookForUser(user);
+                }
+              }
+              syncBadge.textContent = '🟢 已載入雲端進度';
+              return;
+            } else {
+              // 用戶選擇保留本機目前位置
+              updateLocalDebugDisplay();
+              syncBadge.textContent = '📱 已保留本機位置';
+              return;
+            }
+          }
+
+          // 同一台裝置或無差異時的正常同步
           const isSameBook = localBook && localBook.fileHash === cloudBook.fileHash;
-          const isSameSpine = isSameBook && (localBook.spineIndex === cloudBook.spineIndex);
-          const localAheadInSameSpine = isSameSpine && ((localBook.sentenceIndex || 0) > (cloudBook.sentenceIndex || 0));
-          const isCloudNewer = !localBook || (!localAheadInSameSpine && ((cloudBook.updatedAt || 0) >= (localBook.updatedAt || 0)));
+          const isCloudNewer = !localBook || ((cloudBook.updatedAt || 0) >= (localBook.updatedAt || 0));
 
           if (isCloudNewer) {
             user = updateActiveUser(() => ({ currentBook: cloudBook }));
+            updateLocalDebugDisplay();
             if (autoApplyNow) {
               if (isSameBook && currentFileHash === cloudBook.fileHash && rendition) {
-                navigateToSavedPosition(cloudBook);
+                await navigateToSavedPosition(cloudBook);
               } else {
                 await loadSingleBookForUser(user);
               }
             }
-          } else if (localBook && localBook.fileHash && !isSameBook) {
-            await pushUserPatchToFirebase(user, {
-              username: user.username,
-              currentBook: localBook
-            }, false);
-            return;
           }
         } else if (localBook && localBook.fileHash) {
           await pushUserPatchToFirebase(user, {
@@ -1187,67 +1396,59 @@
     }
 
     let saveProgressTimer = null;
+    let lastSavedPageSignature = '';
 
-    async function flushSaveProgressNow(useKeepalive = false) {
+    function buildCurrentBookState(overrideCfi = null, overridePct = null) {
+      if (sentences[currentSentenceIndex]) {
+        updateCurrentAnchorFromSentence(currentSentenceIndex);
+      }
+      const { deviceId, deviceName } = getLocalDeviceInfo();
+      return {
+        fileHash: currentFileHash,
+        title: currentBookTitle,
+        cfi: overrideCfi || currentAnchorCfi || null,
+        spineIndex: getCurrentSpineIndex(),
+        sentenceIndex: currentSentenceIndex,
+        sentenceText: currentAnchorText || '',
+        percentage: typeof overridePct === 'number' ? overridePct : (typeof currentPercentage === 'number' ? currentPercentage : 0),
+        deviceId: deviceId,
+        deviceName: deviceName,
+        updatedAt: Date.now()
+      };
+    }
+
+    async function saveProgressOnPageTurn(overrideCfi = null, overridePct = null) {
       clearTimeout(saveProgressTimer);
       saveProgressTimer = null;
 
       if (!currentFileHash || isRestoringLocation || pendingRestore || !hasUserInteractedWithBook) return;
 
-      if (sentences[currentSentenceIndex]) {
-        updateCurrentAnchorFromSentence(currentSentenceIndex);
-      }
-
-      const bookState = {
-        fileHash: currentFileHash,
-        title: currentBookTitle,
-        cfi: currentAnchorCfi || null,
-        spineIndex: getCurrentSpineIndex(),
-        sentenceIndex: currentSentenceIndex,
-        sentenceText: currentAnchorText || '',
-        percentage: typeof currentPercentage === 'number' ? currentPercentage : 0,
-        updatedAt: Date.now()
-      };
+      const bookState = buildCurrentBookState(overrideCfi, overridePct);
+      lastSavedPageSignature = `${bookState.fileHash}_${bookState.spineIndex}_${bookState.cfi || ''}_${bookState.sentenceIndex}`;
 
       const user = updateActiveUser(() => ({ currentBook: bookState }));
+      updateLocalDebugDisplay();
 
       if (user.firebaseUrl && user.userKey) {
-        pushUserPatchToFirebase(user, {
+        await pushUserPatchToFirebase(user, {
           username: user.username,
           currentBook: bookState
-        }, useKeepalive);
+        }, false);
       }
     }
 
-    function persistLocalBookStateImmediately() {
-      if (!currentFileHash || isRestoringLocation || pendingRestore || !hasUserInteractedWithBook) return null;
-      if (sentences[currentSentenceIndex]) {
-        updateCurrentAnchorFromSentence(currentSentenceIndex);
-      }
-      const bookState = {
-        fileHash: currentFileHash,
-        title: currentBookTitle,
-        cfi: currentAnchorCfi || null,
-        spineIndex: getCurrentSpineIndex(),
-        sentenceIndex: currentSentenceIndex,
-        sentenceText: currentAnchorText || '',
-        percentage: typeof currentPercentage === 'number' ? currentPercentage : 0,
-        updatedAt: Date.now()
-      };
-      updateActiveUser(() => ({ currentBook: bookState }));
-      updateLocalDebugDisplay();
-      return bookState;
-    }
-
-    function scheduleSaveProgress(cfi, percentage) {
+    function scheduleSaveOnPageTurn(cfi, percentage) {
       if (!currentFileHash || isRestoringLocation || pendingRestore || !hasUserInteractedWithBook) return;
       if (cfi) currentAnchorCfi = cfi;
       if (typeof percentage === 'number') currentPercentage = percentage;
-      persistLocalBookStateImmediately();
+
+      const sig = `${currentFileHash}_${getCurrentSpineIndex()}_${cfi || ''}`;
+      if (sig === lastSavedPageSignature) return;
+
       clearTimeout(saveProgressTimer);
       saveProgressTimer = setTimeout(() => {
-        flushSaveProgressNow(false);
-      }, 600);
+        saveProgressOnPageTurn(cfi, percentage);
+      }, 250);
     }
 
     document.addEventListener('visibilitychange', async () => {
@@ -1255,14 +1456,13 @@
         if (isReading) {
           const lockMode = lockModeSelect.value || 'pause';
           if (lockMode === 'pause') {
-            pauseReadingFromUserOrMedia('🔒 螢幕已關閉，已自動暫停並鎖定進度（防空轉跳頁）');
+            pauseReadingFromUserOrMedia('🔒 螢幕已關閉，已自動暫停朗讀');
             return;
           } else {
             clearTimeout(speechWatchdog);
             speechWatchdog = null;
           }
         }
-        flushSaveProgressNow(true);
       } else if (document.visibilityState === 'visible') {
         fastCascadeCount = 0;
         if (isReading) {
@@ -1283,8 +1483,7 @@
         }
       }
     });
-    window.addEventListener('pagehide', () => flushSaveProgressNow(true));
-    window.addEventListener('beforeunload', () => flushSaveProgressNow(true));
+// 僅在翻頁時保存進度，離開頁面不覆寫雲端紀錄
 
     // ================= 面板控制與渲染 =================
     const userPanel = document.getElementById('user-panel');
@@ -1372,6 +1571,14 @@
       await switchUserProfile(userId);
     });
 
+    document.getElementById('rename-device-btn').addEventListener('click', () => {
+      const cur = getLocalDeviceInfo().deviceName;
+      const next = prompt('請輸入這台裝置的辨識名稱（例如：S26 Ultra、公司電腦）：', cur);
+      if (next && next.trim()) {
+        setLocalDeviceName(next.trim());
+      }
+    });
+
     document.getElementById('inspect-cloud-btn').addEventListener('click', () => {
       inspectCloudSavedPosition();
     });
@@ -1433,7 +1640,6 @@
     }
 
     async function switchUserProfile(newUserId) {
-      await flushSaveProgressNow(false);
       stopReading(false);
       localStorage.setItem(ACTIVE_USER_KEY, newUserId);
       const user = getActiveUser();
@@ -1499,6 +1705,8 @@
       prevBtn.disabled = true;
       nextBtn.disabled = true;
       tocToggle.disabled = true;
+      jumpPctQuickBtn.disabled = true;
+      updatePercentageControls(0);
       placeholder.style.display = 'flex';
       libCheck.style.color = '#16a34a';
 
@@ -1509,6 +1717,208 @@
         libCheck.textContent = `✅ 歡迎 ${user.username}！請點左上角「📂 開新書」匯入電子書`;
       }
     }
+
+    const jumpPctModal = document.getElementById('jump-pct-modal');
+    const jumpPctQuickBtn = document.getElementById('jump-pct-quick-btn');
+    const jumpPctSlider = document.getElementById('jump-pct-slider');
+    const jumpPctInput = document.getElementById('jump-pct-input');
+    const jumpPctGoBtn = document.getElementById('jump-pct-go-btn');
+    const jumpPctCloseBtn = document.getElementById('jump-pct-close-btn');
+    const jumpPctCancelBtn = document.getElementById('jump-pct-cancel-btn');
+
+    let spineWeights = []; // [{ index, href, startRatio, endRatio }]
+
+    async function buildFastSpineWeights() {
+      spineWeights = [];
+      if (!book || !book.spine || !book.spine.spineItems) return;
+      const items = book.spine.spineItems;
+      const sizes = [];
+      let totalSize = 0;
+
+      for (let i = 0; i < items.length; i++) {
+        let sz = 1000;
+        try {
+          const href = items[i].href;
+          const zipEntry = book.archive && book.archive.zip && (
+            book.archive.zip.file(href) ||
+            book.archive.zip.file(decodeURIComponent(href)) ||
+            Object.values(book.archive.zip.files).find(f => f.name.endsWith(href))
+          );
+          if (zipEntry && zipEntry._data && typeof zipEntry._data.uncompressedSize === 'number') {
+            sz = Math.max(100, zipEntry._data.uncompressedSize);
+          }
+        } catch (e) {}
+        sizes.push(sz);
+        totalSize += sz;
+      }
+
+      let acc = 0;
+      for (let i = 0; i < items.length; i++) {
+        const startRatio = totalSize > 0 ? acc / totalSize : i / items.length;
+        acc += sizes[i];
+        const endRatio = totalSize > 0 ? acc / totalSize : (i + 1) / items.length;
+        spineWeights.push({
+          index: i,
+          href: items[i].href,
+          startRatio,
+          endRatio
+        });
+      }
+    }
+
+    function computeBookRatioFromSpineAndSentence(spineIdx, sentIdx, totalSents) {
+      if (spineWeights.length > 0 && spineWeights[spineIdx]) {
+        const w = spineWeights[spineIdx];
+        const intra = totalSents > 0 ? Math.min(1, Math.max(0, sentIdx / totalSents)) : 0;
+        return Math.min(1, Math.max(0, w.startRatio + (w.endRatio - w.startRatio) * intra));
+      }
+      if (book && book.spine && book.spine.spineItems && book.spine.spineItems.length > 0) {
+        const total = book.spine.spineItems.length;
+        const intra = totalSents > 0 ? sentIdx / totalSents : 0;
+        return Math.min(1, Math.max(0, (spineIdx + intra) / total));
+      }
+      return currentPercentage || 0;
+    }
+
+    function updatePercentageControls(pctFloat) {
+      const clamped = Math.min(1, Math.max(0, Number(pctFloat) || 0));
+      const wholePct = Math.round(clamped * 100);
+      if (jumpPctQuickBtn) jumpPctQuickBtn.textContent = `📍 ${wholePct}%`;
+      if (jumpPctSlider && document.activeElement !== jumpPctSlider) {
+        jumpPctSlider.value = wholePct;
+      }
+      if (jumpPctInput && document.activeElement !== jumpPctInput) {
+        jumpPctInput.value = wholePct;
+      }
+    }
+
+    function closeJumpPctModal() {
+      jumpPctModal.classList.remove('open');
+    }
+
+    async function jumpToPercentage(rawPct) {
+      if (!book || !rendition || !currentFileHash) return;
+      const num = parseFloat(rawPct);
+      if (isNaN(num)) {
+        alert('請輸入 0 到 100 之間的數字！');
+        return;
+      }
+      const clampedPct = Math.min(100, Math.max(0, num));
+      const ratio = clampedPct / 100;
+
+      closeJumpPctModal();
+      closeAllDrawers();
+      const wasReading = isReading;
+      if (wasReading) hardResetSpeechPipeline();
+
+      hasUserInteractedWithBook = true;
+      isRestoringLocation = false;
+      pendingRestore = null;
+      pendingPlayAfterRestore = false;
+      statusBar.textContent = `正在跳轉至 ${clampedPct}%...`;
+
+      try {
+        if (spineWeights.length === 0) {
+          await buildFastSpineWeights();
+        }
+
+        let targetSpineIdx = 0;
+        let intraRatio = 0;
+
+        if (spineWeights.length > 0) {
+          const found = spineWeights.find(w => ratio >= w.startRatio && ratio <= w.endRatio) || spineWeights[spineWeights.length - 1];
+          targetSpineIdx = found.index;
+          const span = Math.max(0.00001, found.endRatio - found.startRatio);
+          intraRatio = Math.min(0.995, Math.max(0, (ratio - found.startRatio) / span));
+        } else if (book.spine && book.spine.spineItems && book.spine.spineItems.length > 0) {
+          const totalItems = book.spine.spineItems.length;
+          const exactPos = ratio * totalItems;
+          targetSpineIdx = Math.min(totalItems - 1, Math.max(0, Math.floor(exactPos)));
+          intraRatio = Math.min(0.995, Math.max(0, exactPos - targetSpineIdx));
+        }
+
+        const curSpine = getCurrentSpineIndex();
+        if (curSpine !== targetSpineIdx || sentences.length === 0) {
+          const targetItem = book.spine.get(targetSpineIdx);
+          await rendition.display(targetItem ? targetItem.href : targetSpineIdx);
+          await new Promise(r => setTimeout(r, 180));
+          if (sentences.length === 0) prepareSentencesInView();
+        }
+
+        if (sentences.length > 0) {
+          const targetSentenceIdx = Math.min(
+            sentences.length - 1,
+            Math.max(0, Math.floor(intraRatio * sentences.length))
+          );
+          await scrollSentenceIntoExactPage(targetSentenceIdx, ratio);
+        }
+
+        const actualRatio = computeBookRatioFromSpineAndSentence(
+          getCurrentSpineIndex(),
+          currentSentenceIndex,
+          sentences.length
+        );
+
+        currentPercentage = actualRatio;
+        updatePercentageControls(actualRatio);
+        updateCurrentAnchorFromSentence(currentSentenceIndex);
+        await saveProgressOnPageTurn(currentAnchorCfi, actualRatio);
+
+        if (wasReading) {
+          startSpeakingSentence(currentSentenceIndex, speechSessionId);
+        } else {
+          const displayPct = Math.round(actualRatio * 100);
+          statusBar.textContent = `已跳轉至 ${displayPct}%（第 ${getCurrentSpineIndex() + 1} 章 · 第 ${currentSentenceIndex + 1}/${sentences.length} 句）`;
+        }
+      } catch (err) {
+        statusBar.textContent = '❌ 百分比跳轉失敗：' + err.message;
+      }
+    }
+
+    jumpPctQuickBtn.addEventListener('click', () => {
+      if (!book || !rendition) return;
+      closeAllDrawers();
+      const wholePct = Math.round((currentPercentage || 0) * 100);
+      jumpPctSlider.value = wholePct;
+      jumpPctInput.value = wholePct;
+      jumpPctModal.classList.add('open');
+    });
+
+    jumpPctCloseBtn.addEventListener('click', closeJumpPctModal);
+    jumpPctCancelBtn.addEventListener('click', closeJumpPctModal);
+    jumpPctModal.addEventListener('click', (e) => {
+      if (e.target === jumpPctModal) closeJumpPctModal();
+    });
+
+    document.querySelectorAll('.jump-preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.pct;
+        jumpPctSlider.value = p;
+        jumpPctInput.value = p;
+      });
+    });
+
+    jumpPctSlider.addEventListener('input', () => {
+      jumpPctInput.value = jumpPctSlider.value;
+    });
+
+    jumpPctInput.addEventListener('input', () => {
+      const v = parseFloat(jumpPctInput.value);
+      if (!isNaN(v)) {
+        jumpPctSlider.value = Math.min(100, Math.max(0, Math.round(v)));
+      }
+    });
+
+    jumpPctInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        jumpToPercentage(jumpPctInput.value);
+      }
+    });
+
+    jumpPctGoBtn.addEventListener('click', () => {
+      jumpToPercentage(jumpPctInput.value);
+    });
 
     function renderTableOfContents(navigation) {
       const tocList = document.getElementById('toc-list');
@@ -1541,7 +1951,7 @@
             rendition.display(chapter.href).then(() => {
               findFirstVisibleSentence();
               updateCurrentAnchorFromSentence(currentSentenceIndex);
-              flushSaveProgressNow(false);
+              saveProgressOnPageTurn();
               if (isReading && speechSessionId === targetSession) {
                 startSpeakingSentence(currentSentenceIndex, targetSession);
               }
@@ -1594,6 +2004,7 @@
           const existingBook = user.currentBook;
           const isExactSameFile = existingBook && existingBook.fileHash === fileHash;
 
+          const { deviceId: importDevId, deviceName: importDevName } = getLocalDeviceInfo();
           const newBookRecord = isExactSameFile ? existingBook : {
             fileHash: fileHash,
             title: internalTitle,
@@ -1602,6 +2013,8 @@
             sentenceIndex: 0,
             sentenceText: '',
             percentage: 0,
+            deviceId: importDevId,
+            deviceName: importDevName,
             updatedAt: Date.now()
           };
 
@@ -1707,7 +2120,9 @@
           await new Promise(r => setTimeout(r, 45));
         }
       } finally {
-        const pct = Math.round((currentPercentage || fallbackPct || 0) * 100);
+        const finalPctFloat = currentPercentage || fallbackPct || 0;
+        updatePercentageControls(finalPctFloat);
+        const pct = Math.round(finalPctFloat * 100);
         statusBar.textContent = `已定位至上次閱讀位置 (${pct}% · 第 ${targetIdx + 1}/${sentences.length} 句)`;
         finishLocationRestore();
         hasUserInteractedWithBook = true;
@@ -1773,6 +2188,9 @@
         if (book) book.destroy();
         book = ePub(arrayBuffer);
 
+        jumpPctQuickBtn.disabled = false;
+        updatePercentageControls(record.percentage || 0);
+        book.ready.then(() => buildFastSpineWeights()).catch(() => {});
         book.loaded.navigation.then((nav) => {
           renderTableOfContents(nav);
           tocToggle.disabled = false;
@@ -1817,7 +2235,6 @@
           });
         });
 
-        book.ready.then(() => book.locations.generate(1024)).catch(() => {});
 
         rendition.on('rendered', () => {
           prepareSentencesInView();
@@ -1846,10 +2263,13 @@
               currentSpineIndex = location.start.index;
             }
             let pct = location.start.percentage || 0;
-            if (book.locations && book.locations.length() > 0) {
-              pct = book.locations.percentageFromCfi(cfi) || pct;
+            if (spineWeights.length > 0 && sentences.length > 0) {
+              pct = computeBookRatioFromSpineAndSentence(currentSpineIndex, currentSentenceIndex, sentences.length);
+            } else if (spineWeights.length > 0 && spineWeights[currentSpineIndex]) {
+              pct = spineWeights[currentSpineIndex].startRatio;
             }
             currentPercentage = pct;
+            updatePercentageControls(pct);
             updateMediaSessionMetadata();
 
             if (!isRestoringLocation && !pendingRestore && hasUserInteractedWithBook) {
@@ -1861,7 +2281,7 @@
                   currentAnchorCfi = cfi;
                 }
               }
-              scheduleSaveProgress(currentAnchorCfi || cfi, pct);
+              scheduleSaveOnPageTurn(currentAnchorCfi || cfi, pct);
             }
 
             if (!isReading && !isRestoringLocation) {
@@ -2259,8 +2679,6 @@
 
       targetSpan.classList.add('tts-highlight');
       updateCurrentAnchorFromSentence(currentSentenceIndex);
-      persistLocalBookStateImmediately();
-      scheduleSaveProgress(currentAnchorCfi, currentPercentage);
 
       currentChunks = splitIntoSpeechChunksWithOffsets(rawText);
       currentChunkIndex = 0;
@@ -2469,9 +2887,8 @@
       pendingPlayAfterRestore = false;
       hardResetSpeechPipeline();
       pauseBackgroundMediaSession();
-      flushSaveProgressNow(false);
       playBtn.textContent = '▶️ 繼續';
-      statusBar.textContent = customMsg || '已暫停朗讀（進度已即時保存）';
+      statusBar.textContent = customMsg || '已暫停朗讀';
       releaseWakeLock();
     }
 
@@ -2505,7 +2922,6 @@
       if (resetPosition) {
         hasUserInteractedWithBook = true;
         currentSentenceIndex = 0;
-        flushSaveProgressNow(false);
       }
       playBtn.textContent = '▶️ 朗讀';
       stopBtn.disabled = true;
@@ -2531,7 +2947,7 @@
           startSpeakingSentence(currentSentenceIndex, targetSession);
         } else {
           updateCurrentAnchorFromSentence(currentSentenceIndex);
-          flushSaveProgressNow(false);
+          saveProgressOnPageTurn();
         }
       });
     }
@@ -2550,7 +2966,7 @@
           startSpeakingSentence(currentSentenceIndex, targetSession);
         } else {
           updateCurrentAnchorFromSentence(currentSentenceIndex);
-          flushSaveProgressNow(false);
+          saveProgressOnPageTurn();
         }
       });
     }
